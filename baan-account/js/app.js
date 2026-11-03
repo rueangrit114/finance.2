@@ -90,7 +90,7 @@
     tab: 'dash', tx: [], shopDays: [], moves: [],
     settings: { theme: T.defaultId, categories: null, people: ['เกด'], alloc: null, capital: 0, capDays: 7, cashAdj: 0, cards: [] },
     dash: { mode: 'month', anchor: today(), person: '', catType: 'expense' },
-    list: { mode: 'month', anchor: today(), person: '', cat: '', q: '', open: new Set() },
+    list: { mode: 'month', anchor: today(), person: '', cat: '', src: '', q: '', open: new Set() },
     add: { date: today(), person: '', text: '', rows: [], help: false, potMode: 'auto' },
     ana: { mode: 'month', anchor: today() },
     shopUI: { mode: 'month', anchor: today(), form: null, series: { sales: true, cost: true, profit: true } },
@@ -187,12 +187,30 @@
   const walletCards = () => (state.settings.cards || []).filter((c) => c.wallet && String(c.src).startsWith('inc|'));
   const potOpts = (sel) => opt('', 'เงินในมือ', sel == null) + allocCfg().names.map((n, i) => opt(i, n, sel === i)).join('') + walletCards().map((c) => opt('c:' + c.id, c.emoji + ' ' + c.name, sel === 'c:' + c.id)).join('');
 
+  /* ---------- จ่ายจากไหน (ป้ายต่อรายจ่าย) ---------- */
+  function srcInfo(t) {
+    if (t.pot == null) return { key: 'hand', label: 'ในมือ', color: '', hand: true };
+    if (typeof t.pot === 'number') return { key: String(t.pot), label: allocCfg().names[t.pot] || 'กอง', color: `var(--pot${t.pot})` };
+    const c = (state.settings.cards || []).find((x) => 'c:' + x.id === t.pot);
+    return { key: t.pot, label: c ? c.emoji + ' ' + c.name : 'การ์ดที่ลบแล้ว', color: c ? c.color : '#a7a9ad' };
+  }
+  const srcTag = (t) => { if (t.type !== 'expense') return ''; const x = srcInfo(t); return `<span class="src ${x.hand ? 'hand' : ''}" style="${x.color ? '--sc:' + x.color : ''}">${esc(x.label)}</span>`; };
+  function srcSummary(list) {
+    const m = new Map();
+    list.filter((t) => t.type === 'expense').forEach((t) => { const x = srcInfo(t); const o = m.get(x.key) || Object.assign({ amt: 0 }, x); o.amt += t.amount; m.set(x.key, o); });
+    if (!m.size) return '';
+    return `<div class="srcsum"><small class="muted">จ่ายจาก</small>${[...m.values()].sort((a, b) => b.amt - a.amt).map((o) => `<span class="src ${o.hand ? 'hand' : ''}" style="${o.color ? '--sc:' + o.color : ''}">${esc(o.label)} ${money(o.amt)}</span>`).join('')}</div>`;
+  }
+  function srcFilterOptions(sel) {
+    return opt('', 'จ่ายจากทุกที่', !sel) + opt('hand', 'เงินในมือ', sel === 'hand') + allocCfg().names.map((n, i) => opt(String(i), n, sel === String(i))).join('') + (state.settings.cards || []).filter((c) => c.wallet).map((c) => opt('c:' + c.id, c.emoji + ' ' + c.name, sel === 'c:' + c.id)).join('');
+  }
+
   /* ---------- แถวรายการ ---------- */
   function txRow(t, compact) {
     const c = catInfo(t.category, t.type);
     return `<div class="trow${compact ? ' compact' : ''}">
       <div class="ico" style="background:${c.color}26">${esc(c.emoji)}</div>
-      <div class="tmain"><div class="tdesc">${esc(t.description || c.name)}</div><div class="tsub">${esc(c.name)}${t.person ? ' · ' + esc(t.person) : ''}</div></div>
+      <div class="tmain"><div class="tdesc">${esc(t.description || c.name)}</div><div class="tsub">${esc(c.name)}${t.person ? ' · ' + esc(t.person) : ''}</div>${t.type === 'expense' ? `<div class="tsrc">${srcTag(t)}</div>` : ''}</div>
       <div class="tamt ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '-'}${money(t.amount)}</div>
       ${compact ? '' : `<div class="tbtns"><button class="icon" data-act="tx-edit" data-id="${t.id}" aria-label="แก้ไข">${ICON.edit}</button><button class="icon del" data-act="tx-del" data-id="${t.id}" aria-label="ลบ">${ICON.del}</button></div>`}
     </div>`;
@@ -557,13 +575,14 @@
     const l = state.list, r = range(l.mode, l.anchor);
     let cur = personFilter(inRange(state.tx, r.from, r.to), l.person);
     if (l.cat) cur = cur.filter((t) => t.category === l.cat);
+    if (l.src) cur = cur.filter((t) => t.type === 'expense' && srcInfo(t).key === l.src);
     const q = l.q.trim().toLowerCase();
     if (q) cur = cur.filter((t) => (t.description + ' ' + t.category + ' ' + t.person).toLowerCase().includes(q));
     if (!cur.length) return '<div class="card c-list"><div class="empty"><div class="big">🌿</div>ไม่พบรายการในช่วงนี้</div></div>';
     const inc = total(cur, 'income'), exp = total(cur, 'expense');
     const head = `<div class="sumline"><span>${cur.length} รายการ</span><span><span class="exp">จ่าย ${money(exp)}</span> · <span class="inc">รับ ${money(inc)}</span></span></div>`;
 
-    if (l.mode === 'day') return head + `<div class="card c-list">${cur.map((t) => txRow(t)).join('')}</div>`;
+    if (l.mode === 'day') return head + `<div class="card c-list">${srcSummary(cur)}${cur.map((t) => txRow(t)).join('')}</div>`;
 
     if (l.mode === 'year') {
       const m = new Map();
@@ -574,14 +593,14 @@
       }).join('')}</div>`;
     }
 
-    const auto = !!(q || l.cat);
+    const auto = !!(q || l.cat || l.src);
     const groups = new Map();
     cur.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).forEach((t) => { if (!groups.has(t.date)) groups.set(t.date, []); groups.get(t.date).push(t); });
     return head + `<div class="card c-list">${[...groups.entries()].map(([date, list]) => {
       const di = total(list, 'income'), de = total(list, 'expense'), open = auto || l.open.has(date);
       return `<div class="dgrp ${open ? 'open' : ''}"><div class="dhead" data-act="list-toggle" data-date="${date}"><div class="dn"><b>${fmtRow(date)}</b><small class="muted">${list.length} รายการ</small></div>
         <div class="mv"><span class="exp">${de ? '-' + money(de) : '–'}</span><span class="inc">${di ? '+' + money(di) : ''}</span></div>${ICON.chev}</div>
-        ${open ? `<div class="dbody">${list.map((t) => txRow(t)).join('')}</div>` : ''}</div>`;
+        ${open ? `<div class="dbody">${srcSummary(list)}${list.map((t) => txRow(t)).join('')}</div>` : ''}</div>`;
     }).join('')}</div>`;
   }
   function viewList(v) {
@@ -590,6 +609,7 @@
     v.innerHTML = `${periodBar('list', l, { noToday: true })}
       <div class="filters">${personSelect('listPerson', l.person, 'data-change="list-person"')}
         <select id="listCat" data-change="list-cat">${opt('', 'ทุกหมวด', !l.cat)}${allCats.map((c) => opt(c, c, l.cat === c)).join('')}</select>
+ <select id="listSrc" data-change="list-src">${srcFilterOptions(l.src)}</select>
         <input id="listQ" type="search" placeholder="ค้นหา…" value="${esc(l.q)}" data-input="list-q"></div>
       <div id="listBody">${listBodyHtml()}</div>`;
   }
@@ -1206,6 +1226,7 @@
     if (kind === 'dash-person') { state.dash.person = el.value; state.sel = {}; render(true); }
     else if (kind === 'list-person') { state.list.person = el.value; render(true); }
     else if (kind === 'list-cat') { state.list.cat = el.value; render(true); }
+    else if (kind === 'list-src') { state.list.src = el.value; render(true); }
     else if (kind === 'add-potmode') { state.add.potMode = el.value; reparse(); renderPreview(); }
     else if (kind === 'row') { const r = state.add.rows[Number(el.dataset.i)]; if (r) { if (el.dataset.f === 'pot') r.pot = parsePot(el.value); else r[el.dataset.f] = el.value; if (el.dataset.f === 'category') { const pr = el.closest('.prow'); if (pr) pr.style.setProperty('--rc', catInfo(el.value, r.type).color); } } }
     else if (kind === 'greeting') { state.settings.greeting = el.value.trim(); saveSetting('greeting'); renderTabs(); toast('บันทึกข้อความแล้ว ✓'); }
