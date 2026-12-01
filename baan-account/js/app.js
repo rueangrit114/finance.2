@@ -240,7 +240,29 @@
   }
   // การ์ดกระเป๋าเงิน (เช่น เงินเดือนบอล) แยกจากทุนร้าน: รายรับที่การ์ดนับ และรายจ่ายที่เลือก “จ่ายจากการ์ด”
   const matchSrc = (c, t) => { const [k, a, b] = String(c.src).split('|'); if (k !== 'inc' || t.type !== 'income') return false; return a === 'cat' ? t.category === b : a === 'person' ? t.person === b : true; };
-  const isFam = (t) => (t.type === 'income' ? walletCards().some((c) => matchSrc(c, t)) : typeof t.pot === 'string' && t.pot.startsWith('c:'));
+  const isWho = (c) => c.kind === 'who';
+  const whoWallets = () => (state.settings.cards || []).filter((c) => isWho(c) && c.wallet);
+  const inWho = (c, t) => !!t.person && (c.people || []).includes(t.person) && (!c.from || t.date >= c.from);
+  const isFam = (t) => whoWallets().some((c) => inWho(c, t)) || (t.type === 'income' ? walletCards().some((c) => matchSrc(c, t)) : typeof t.pot === 'string' && t.pot.startsWith('c:'));
+  /* รายการที่การ์ดนี้นับ (ใช้ตรวจการ์ดซ้อน + ดูรายการ) */
+  function cardTx(c) {
+    const [k, a, b] = String(c.src || '').split('|');
+    if (isWho(c)) return state.tx.filter((t) => inWho(c, t));
+    if (c.wallet && k === 'inc') return state.tx.filter((t) => matchSrc(c, t));
+    return [];
+  }
+  function cardOverlaps(c) {
+    if (!(isWho(c) || (c.wallet && String(c.src || '').startsWith('inc|')))) return [];
+    const mine = cardTx(c); if (!mine.length) return [];
+    const res = [];
+    (state.settings.cards || []).forEach((d) => {
+      if (d.id === c.id || !(isWho(d) || (d.wallet && String(d.src).startsWith('inc|')))) return;
+      const ids = new Set(cardTx(d).map((t) => t.id)), sh = mine.filter((t) => ids.has(t.id));
+      if (sh.length) res.push({ c: d, n: sh.length, inn: round2(total(sh, 'income')), out: round2(total(sh, 'expense')) });
+    });
+    return res;
+  }
+  const overlapText = (o) => `นับซ้ำกับการ์ด “${o.c.name}” · ${o.n} รายการ (รับ ${money(o.inn)} · จ่าย ${money(o.out)})`;
   function walletCalc(c) {
     const inn = sumBy(state.tx.filter((t) => matchSrc(c, t)), (t) => t.amount);
     const out = sumBy(state.tx.filter((t) => t.type === 'expense' && t.pot === 'c:' + c.id), (t) => t.amount);
@@ -264,26 +286,40 @@
   function cardSrcOptions(sel) {
     const g = (label, items) => `<optgroup label="${label}">${items.map(([v, l]) => opt(v, l, v === sel)).join('')}</optgroup>`;
     const ppl = knownPeople(), nm = allocCfg().names;
-    return g('รายรับ', [['inc|all', 'รายรับทั้งหมด'], ...catsOf('income').map((c) => ['inc|cat|' + c.name, 'หมวด ' + c.name]), ...ppl.map((p) => ['inc|person|' + p, 'ของ ' + p])]) +
+    return g('คนในครอบครัว', [['who', '👤 รับ–จ่ายตามชื่อคน (เลือกได้หลายคน)']]) + g('รายรับ', [['inc|all', 'รายรับทั้งหมด'], ...catsOf('income').map((c) => ['inc|cat|' + c.name, 'หมวด ' + c.name]), ...ppl.map((p) => ['inc|person|' + p, 'ของ ' + p])]) +
       g('รายจ่าย', [['exp|all', 'รายจ่ายทั้งหมด'], ...catsOf('expense').map((c) => ['exp|cat|' + c.name, 'หมวด ' + c.name]), ...ppl.map((p) => ['exp|person|' + p, 'ของ ' + p])]) +
       g('ยอดคงเหลือ', [['free', 'ทุนที่เหลือรวม'], ...nm.map((n, i) => ['pot|' + i, 'กอง ' + n])]);
   }
   function cardValue(c) {
     const r = range(state.dash.mode, state.dash.anchor);
-    const list = c.scope === 'all' ? state.tx : inRange(state.tx, r.from, r.to);
+    let list = c.scope === 'all' ? state.tx : inRange(state.tx, r.from, r.to);
+    if (c.from) list = list.filter((t) => t.date >= c.from);
     const [kind, a, b] = String(c.src).split('|');
-    if (c.wallet && kind === 'inc') { const w = walletCalc(c); return { v: w.bal, bal: true, sub: `คงเหลือ · รับ ${money(w.inn)} จ่าย ${money(w.out)}` }; }
+    if (isWho(c)) { const l = cardTx(c), inn = round2(total(l, 'income')), out = round2(total(l, 'expense')); return { v: round2(inn - out), bal: true, two: true, inn, out }; }
+    if (c.wallet && kind === 'inc') { const w = walletCalc(c); return { v: w.bal, bal: true, two: true, inn: w.inn, out: w.out }; }
     if (kind === 'free') return { v: capCalc(ALL_FROM, ALL_TO).free, bal: true, sub: 'ทุนที่เหลือรวม' };
-    if (kind === 'pot') return { v: potStats()[Number(a)].bal, bal: true, sub: 'คงเหลือในกอง' };
+    if (kind === 'pot') return { v: potStats()[Number(a)].bal, bal: true, sub: 'ในกอง' };
     const type = kind === 'inc' ? 'income' : 'expense';
     let l = list.filter((t) => t.type === type);
     if (a === 'cat') l = l.filter((t) => t.category === b); else if (a === 'person') l = l.filter((t) => t.person === b);
     return { v: round2(sumBy(l, (t) => t.amount)), type, sub: (c.scope === 'all' ? 'ทั้งหมด' : r.label) + ` · ${l.length} รายการ` };
   }
+  function cardHtml(c, prev) {
+    const x = cardValue(c), warn = cardOverlaps(c).length;
+    const cls = x.bal ? (x.v < 0 ? 'exp' : '') : x.type === 'income' ? 'inc' : 'exp';
+    const pills = x.two ? `<span class="mcp inc ${x.inn ? '' : 'z'}"><i>▲ รับ</i><em>${money(x.inn)}</em></span><span class="mcp exp ${x.out ? '' : 'z'}"><i>▼ จ่าย</i><em>${money(x.out)}</em></span>` : (x.sub ? `<small>${esc(x.sub)}</small>` : '');
+    const head = `<span>${esc(c.emoji)} ${esc(c.name || 'การ์ดใหม่')}${warn ? ' <i class="mcw" title="นับซ้ำกับการ์ดอื่น">⚠</i>' : ''}</span><b class="${cls}">${money(x.v)}</b>${pills}`;
+    if (prev) return `<div class="mycard prev" style="--ca:${esc(c.color)}"><div class="mc-h">${head}</div></div>`;
+    return `<div class="mycard" style="--ca:${esc(c.color)}"><button class="mc-h" data-act="card-open" data-id="${c.id}">${head}</button><button class="icon tiny mc-edit" data-act="card-edit" data-id="${c.id}" aria-label="แก้ไขการ์ด">${ICON.edit}</button></div>`;
+  }
   function cardItems(c, ym) {
     const inM = (t) => !ym || t.date.slice(0, 7) === ym;
     const [kind, a, b] = String(c.src).split('|');
     const lab = (t) => (t.description || t.category) + (t.person ? ' · ' + t.person : '');
+    if (isWho(c)) {
+      const rows = cardTx(c).filter(inM).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.amount - x.amount)).map((t) => ({ date: t.date, label: lab(t), amt: t.type === 'income' ? t.amount : -t.amount }));
+      return { rows, who: true };
+    }
     if (c.wallet && kind === 'inc') {
       let bal = 0;
       const rows = state.tx.filter((t) => matchSrc(c, t) || (t.type === 'expense' && t.pot === 'c:' + c.id)).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0))
@@ -311,37 +347,80 @@
     const rows = it.rows || [];
     const sum = round2(sumBy(rows, (x) => x.amt)), inn = round2(sumBy(rows.filter((x) => x.amt > 0), (x) => x.amt)), out = round2(-sumBy(rows.filter((x) => x.amt < 0), (x) => x.amt));
     const val = cardValue(c);
-    const tot = it.note ? '' : it.bal ? `<div class="potsum"><div><small>รับ</small><b class="inc">${money(inn)}</b></div><div><small>จ่าย</small><b class="exp">${money(out)}</b></div><div><small>${v.ym ? 'คงเหลือสิ้นเดือน' : 'คงเหลือ'}</small><b>${money(v.ym ? ((cardItems(c, '').rows.find((x) => x.date.slice(0, 7) <= v.ym) || { bal: 0 }).bal) : val.v)}</b></div></div>`
+    const tot = it.note ? '' : (it.bal || it.who) ? `<div class="potsum"><div><small>รับ</small><b class="inc">${money(inn)}</b></div><div><small>จ่าย</small><b class="exp">${money(out)}</b></div><div><small>${it.who ? 'สุทธิ' : v.ym ? 'คงเหลือสิ้นเดือน' : 'คงเหลือ'}</small><b class="${it.who && sum < 0 ? 'exp' : ''}">${it.who ? money(sum) : money(v.ym ? ((cardItems(c, '').rows.find((x) => x.date.slice(0, 7) <= v.ym) || { bal: 0 }).bal) : val.v)}</b></div></div>`
       : `<div class="potsum two"><div><small>${rows.length} รายการ</small><b></b></div><div><small>รวม</small><b class="${sum >= 0 ? 'inc' : 'exp'}">${money(Math.abs(sum))}</b></div></div>`;
     const list = it.note ? `<div class="sidehint">${it.note}</div>` : !rows.length ? '<div class="sidehint">เดือนนี้ไม่มีรายการ</div>'
       : `<div class="mc-items anaitems">${rows.slice(0, 100).map((x) => `<div class="irow"><span>${fmtShort(x.date)} · ${esc(x.label)}</span><b class="num ${x.amt >= 0 ? 'inc' : 'exp'}">${x.amt >= 0 ? '+' : ''}${money(x.amt)}${it.bal ? `<small class="muted"> → ${money(x.bal)}</small>` : ''}</b></div>`).join('')}${rows.length > 100 ? `<div class="sidehint">และอีก ${rows.length - 100} รายการ</div>` : ''}</div>`;
     openModal(`<h3 class="cvh" style="--ca:${esc(c.color)}">${esc(c.emoji)} ${esc(c.name)}</h3>
       <div class="pmnav"><button class="icon" data-act="cv-step" data-d="-1" aria-label="เดือนก่อน">${ICON.prev}</button><button class="pmlbl" data-act="cv-pick">${v.ym ? esc(ymLabel(v.ym)) : 'ทั้งหมด'} <span class="caret">▾</span></button><button class="icon" data-act="cv-step" data-d="1" aria-label="เดือนถัดไป">${ICON.next}</button><button class="btn sm ${v.ym ? '' : 'primary'}" data-act="cv-all">ทั้งหมด</button></div>
       ${v.pick ? ymPick('cv-sel', v.ym || now) : ''}
+      ${cardOverlaps(c).map((o) => `<div class="cdwarn">⚠ ${esc(overlapText(o))}</div>`).join('')}
       ${tot}${list}
       <div class="actions"><button class="btn" data-act="card-edit" data-id="${c.id}">แก้ไขการ์ด</button><button class="btn primary" data-act="modal-close">ปิด</button></div>`);
   }
+  function cdPeopleHtml() {
+    const all = [...new Set([...knownPeople(), ...state.cdPeople])];
+    return `<div class="chips">${all.map((n) => `<button type="button" class="chip ${state.cdPeople.includes(n) ? 'on' : ''}" data-act="cd-person" data-p="${esc(n)}">${esc(n)}</button>`).join('')}</div>`;
+  }
+  function draftCard() {
+    const src = $('#cdSrc').value, who = src === 'who';
+    return { id: state.cardEdit || '__draft', name: $('#cdName').value.trim(), emoji: $('#cdEmoji').value.trim() || '⭐', color: $('#cdColor').value, src: who ? 'who' : src, kind: who ? 'who' : undefined, people: who ? state.cdPeople.slice() : undefined,
+      scope: $('#cdScope').value, from: $('#cdFrom').value || '', wallet: (who || src.startsWith('inc|')) && $('#cdWallet').checked };
+  }
+  function cdRefresh() {
+    if (!$('#cdSrc')) return;
+    const who = $('#cdSrc').value === 'who';
+    $('#cdWhoWrap').hidden = !who;
+    $('#cdWalletWrap').hidden = !(who || $('#cdSrc').value.startsWith('inc|'));
+    $('#cdWho').innerHTML = cdPeopleHtml();
+    const d = draftCard(), box = $('#cdPrev'), warn = $('#cdWarn');
+    if (who && !d.people.length) { box.innerHTML = '<div class="sidehint">เลือกหรือพิมพ์ชื่อคน การ์ดจะขึ้นตัวอย่างตรงนี้ทันที</div>'; warn.innerHTML = ''; return; }
+    box.innerHTML = cardHtml(d.name ? d : Object.assign({}, d, { name: who ? d.people.join(', ') : '' }), true);
+    warn.innerHTML = cardOverlaps(d).map((o) => `<div class="cdwarn">⚠ ${esc(overlapText(o))}<br><small>ยอดแต่ละการ์ดนับครบตามปกติ ส่วนทุนที่เหลือรวมหักให้แค่ครั้งเดียว</small></div>`).join('');
+  }
+  function cdAddPerson(n) {
+    n = (n || '').trim(); if (!n) return;
+    if (!state.cdPeople.includes(n)) state.cdPeople.push(n);
+    const nm = $('#cdName'); if (!nm.value.trim() || nm.dataset.auto === '1') { nm.value = state.cdPeople.join(', '); nm.dataset.auto = '1'; }
+    cdRefresh();
+  }
   function openCard(id, quick) {
     const old = id ? (state.settings.cards || []).find((c) => c.id === id) : null;
-    const c = old || Object.assign({ name: '', emoji: '⭐', color: '#4f8cff', src: 'inc|all', scope: 'period' }, quick || {});
+    const c = old || Object.assign({ name: '', emoji: '⭐', color: '#4f8cff', src: 'inc|all', scope: 'all' }, quick || {});
     state.cardEdit = old ? old.id : null;
+    state.cdPeople = isWho(c) ? (c.people || []).slice() : [];
     openModal(`<h3>${old ? 'แก้ไขการ์ด' : 'เพิ่มการ์ด'}</h3>
       <div class="fields">
         <label class="f">ชื่อการ์ด<input id="cdName" value="${esc(c.name)}" placeholder="เช่น เงินเดือนพี่"></label>
         <label class="f">ไอคอน<input id="cdEmoji" value="${esc(c.emoji)}" maxlength="4"></label>
       </div>
-      <div class="fields one"><label class="f">ให้นับอะไร<select id="cdSrc">${cardSrcOptions(c.src)}</select></label></div>
-      <div class="fields"><label class="f">ช่วงเวลา<select id="cdScope">${opt('period', 'ตามช่วงที่เลือกด้านบน', c.scope !== 'all')}${opt('all', 'ทั้งหมด', c.scope === 'all')}</select></label>
+      <div class="fields one"><label class="f">ให้นับอะไร<select id="cdSrc">${cardSrcOptions(isWho(c) ? 'who' : c.src)}</select></label></div>
+      <div id="cdWhoWrap" class="f" hidden><span class="fl">ชื่อคน (แตะเลือกได้หลายคน หรือพิมพ์ชื่อ)</span><div id="cdWho"></div>
+        <input id="cdPNew" list="cdPeopleDL" placeholder="พิมพ์ชื่อ แล้วกดเลือก/Enter" autocomplete="off"><datalist id="cdPeopleDL">${knownPeople().map((n) => `<option value="${esc(n)}">`).join('')}</datalist></div>
+      <div class="fields"><label class="f">ช่วงเวลา<select id="cdScope">${opt('all', 'ทั้งหมดตั้งแต่เริ่มจด', c.scope === 'all')}${opt('period', 'ตามช่วงที่เลือกด้านบน', c.scope !== 'all')}</select></label>
         <label class="f">สี<input type="color" id="cdColor" value="${esc(c.color)}"></label></div>
-      <label class="chk" id="cdWalletWrap" ${String(c.src).startsWith('inc|') ? '' : 'hidden'}><input type="checkbox" id="cdWallet" ${c.wallet ? 'checked' : ''}><span>ใช้จ่ายจากการ์ดนี้ได้ (เป็นกระเป๋าเงิน) — จะขึ้นในช่อง “จ่ายจาก” ตอนจดรายการ ยอดคงเหลือ = รายรับที่นับ − รายจ่ายที่จ่ายจากการ์ดนี้ ไม่ปนกับทุนร้าน</span></label>
+      <div class="fields one"><label class="f">นับตั้งแต่วันที่ (เว้นว่าง = ตั้งแต่เริ่มจด)<input type="date" id="cdFrom" value="${esc(c.from || '')}"></label></div>
+      <label class="chk" id="cdWalletWrap" hidden><input type="checkbox" id="cdWallet" ${c.wallet ? 'checked' : ''}><span>แยกออกจากทุนร้าน (เป็นกระเป๋าแยก) — เงินของการ์ดนี้จะไม่ปนกับ “ทุนที่เหลือรวม” ${'' }การ์ดรายรับแบบเลือกหมวด/คน จะขึ้นในช่อง “จ่ายจาก” ด้วย</span></label>
+      <div id="cdPrev" class="cdprev"></div><div id="cdWarn"></div>
       <p class="hint">ถ้าเลือก “ยอดคงเหลือ” หรือเป็นกระเป๋าเงิน ระบบแสดงยอดสะสมเสมอ ไม่ขึ้นกับช่วงเวลา</p>
       <div class="actions">${old ? '<button class="btn danger" data-act="card-del">ลบการ์ด</button>' : '<button class="btn" data-act="modal-close">ยกเลิก</button>'}<button class="btn primary" data-act="card-save">บันทึก</button></div>`);
-    $('#cdSrc').addEventListener('change', () => { $('#cdWalletWrap').hidden = !$('#cdSrc').value.startsWith('inc|'); });
+    const m = $('#modal');
+    m.addEventListener('input', (e) => {
+      if (e.target.id === 'cdPNew') { const v = e.target.value.trim(); if (v && knownPeople().includes(v)) { cdAddPerson(v); e.target.value = ''; } return; }
+      if (e.target.id === 'cdName') e.target.dataset.auto = '0';
+      cdRefresh();
+    });
+    m.addEventListener('change', (e) => { if (e.target.id === 'cdPNew') { cdAddPerson(e.target.value); e.target.value = ''; } else cdRefresh(); });
+    m.addEventListener('keydown', (e) => { if (e.target.id === 'cdPNew' && e.key === 'Enter') { e.preventDefault(); cdAddPerson(e.target.value); e.target.value = ''; } });
+    cdRefresh();
   }
   function saveCard() {
-    const name = $('#cdName').value.trim();
-    if (!name) return toast('ตั้งชื่อการ์ดก่อน', true);
-    const c = { id: state.cardEdit || 'c' + Date.now().toString(36), name, emoji: $('#cdEmoji').value.trim() || '⭐', color: $('#cdColor').value, src: $('#cdSrc').value, scope: $('#cdScope').value, wallet: $('#cdSrc').value.startsWith('inc|') && $('#cdWallet').checked };
+    const d = draftCard();
+    if (d.kind === 'who' && !d.people.length) return toast('เลือกหรือพิมพ์ชื่อคนก่อน', true);
+    if (!d.name) d.name = d.kind === 'who' ? d.people.join(', ') : '';
+    if (!d.name) return toast('ตั้งชื่อการ์ดก่อน', true);
+    const c = Object.assign({}, d, { id: state.cardEdit || 'c' + Date.now().toString(36) });
+    if (!c.kind) { delete c.kind; delete c.people; }
     const list = (state.settings.cards || []).slice(), i = list.findIndex((x) => x.id === c.id);
     if (i >= 0) list[i] = c; else list.push(c);
     state.settings.cards = list; saveSetting('cards'); closeModal(); toast('บันทึกการ์ดแล้ว ✓'); render(true);
@@ -508,7 +587,7 @@
     const quick = [['ซื้อของเข้าร้าน', '🌾', 'exp|cat|' + STOCK], ['รายจ่ายทั้งหมด', '💸', 'exp|all'], ...(knownPeople()[0] ? [['รายจ่าย ' + knownPeople()[0], '👤', 'exp|person|' + knownPeople()[0]]] : [])];
     const mine = `<div class="card c-mine"><div class="pbar" style="margin-bottom:10px"><h2>การ์ดของฉัน</h2><button class="btn sm" data-act="card-add">+ เพิ่มการ์ด</button></div>
       <div class="mycards">
-        ${cards.map((c) => { const x = cardValue(c), open = state.cardOpen.has(c.id); return `<div class="mycard ${open ? 'open' : ''}" style="--ca:${esc(c.color)}"><button class="mc-h" data-act="card-open" data-id="${c.id}"><span>${esc(c.emoji)} ${esc(c.name)}</span><b class="${x.bal ? (x.v < 0 ? 'exp' : '') : x.type === 'income' ? 'inc' : 'exp'}">${money(x.v)}</b><small>${esc(x.sub)}</small></button><button class="icon tiny mc-edit" data-act="card-edit" data-id="${c.id}" aria-label="แก้ไขการ์ด">${ICON.edit}</button></div>`; }).join('')}
+        ${cards.map((c) => cardHtml(c)).join('')}
       </div>
       ${!cards.length ? `<p class="hint" style="margin:10px 0 8px">เพิ่มการ์ดที่อยากเห็นเอง เช่น</p><div class="chips tight">${quick.map(([n, em, src]) => `<button class="chip" data-act="card-quick" data-n="${esc(n)}" data-e="${em}" data-src="${esc(src)}">+ ${esc(n)}</button>`).join('')}</div>` : ''}
     </div>`;
@@ -1290,6 +1369,7 @@
       case 'cv-all': state.cardView.ym = ''; state.cardView.pick = false; cardModal(); break;
       case 'pm-pick': state.potPick = !state.potPick; render(true); break;
       case 'card-save': saveCard(); break;
+      case 'cd-person': { const n = el.dataset.p, a = state.cdPeople, ix = a.indexOf(n); if (ix >= 0) a.splice(ix, 1); else a.push(n); const nm = $('#cdName'); if (nm && (!nm.value.trim() || nm.dataset.auto === '1')) { nm.value = a.join(', '); nm.dataset.auto = '1'; } cdRefresh(); break; }
       case 'card-del': if (confirm('ลบการ์ดนี้?')) { state.settings.cards = (state.settings.cards || []).filter((c) => c.id !== state.cardEdit); saveSetting('cards'); closeModal(); render(true); } break;
       case 'adj-open': openAdjust(); break;
       case 'adj-save': saveAdjust(false); break;
@@ -1382,10 +1462,15 @@
     T.apply(st.theme);
     state.themeGroup = T.get(st.theme).group;
   }
+  function syncCats() {
+    const have = new Set(cats().map((c) => c.type + '|' + c.name)), add = [];
+    state.tx.forEach((t) => { const k = t.type + '|' + t.category; if (t.category && !have.has(k)) { have.add(k); add.push({ name: t.category, emoji: t.type === 'income' ? '💰' : '📦', color: '#a7a9ad', type: t.type, keywords: [] }); } });
+    if (add.length) { state.settings.categories = [...cats(), ...add]; saveSetting('categories'); }
+  }
   async function boot() {
     try {
       const d = await DB.loadAll();
-      state.tx = d.tx; state.shopDays = d.shop; state.moves = d.moves || []; applySettings(d.settings || {});
+      state.tx = d.tx; state.shopDays = d.shop; state.moves = d.moves || []; applySettings(d.settings || {}); syncCats();
       if (d.potMissing) setTimeout(() => toast('ยังไม่ได้เพิ่มคอลัมน์ “จ่ายจากกอง” — รันไฟล์ supabase/update-pot.sql หนึ่งครั้ง', true), 1600);
       if (d.movesMissing) setTimeout(() => toast('ยังไม่มีตาราง pot_moves — รัน supabase/schema.sql ใหม่เพื่อใช้ระบบเงินเข้า/ออก', true), 800);
     } catch (e) {
