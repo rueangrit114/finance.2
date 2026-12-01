@@ -439,3 +439,52 @@ label.f, div.f { display: flex; flex-direction: column; gap: 5px; font-size: 12.
 .srcsum small { margin-right: 4px; }
 .tsrc { margin-top: 3px; line-height: 1; }
 .tsrc .src { margin-left: 0; }
+
+/* ===== รอบ 9: กองรายเดือน / ใครใช้ใครได้ / การ์ดกางรายการ ===== */
+.pmnav { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.pmlbl { flex: 1; text-align: center; font-weight: 600; background: var(--surface2); border-radius: 12px; padding: 9px 6px; }
+.pmtable { margin-top: 8px; }
+.pmhead, .pmrow { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr 1fr 18px; gap: 4px; align-items: center; font-size: 12.5px; }
+.pmhead { color: var(--muted); font-size: 11px; line-height: 1.25; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
+.pmhead .sw { display: inline-block; width: 8px; height: 8px; border-radius: 3px; margin-right: 3px; }
+.pmrow { padding: 10px 0; cursor: pointer; font-variant-numeric: tabular-nums; }
+.pmrow .pml { font-weight: 600; font-size: 13px; }
+.pmrow b { font-weight: 700; }
+.pmrow .chev { width: 14px; height: 14px; stroke: var(--muted); fill: none; stroke-width: 2; transition: transform .15s; }
+.pmwrap { border-bottom: 1px dashed var(--border); }
+.pmwrap.open .chev { transform: rotate(180deg); }
+.pmbody { background: var(--surface2); border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; }
+.pmsum { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 6px 0; font-size: 13px; }
+.pmsum > span { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.pmsum small { grid-column: 1; color: var(--muted); }
+.pmsum b { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.pmled { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 4px; }
+.pmled .lrw { font-size: 12.5px; }
+
+.prs-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 8px; }
+.prs-two small { display: block; color: var(--muted); font-size: 11.5px; }
+.prs-two b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.prs-two .bar { margin-top: 4px; }
+.ptabs { margin: 8px 0 10px; width: 100%; }
+.ptabs button { flex: 1; font-size: 13px; }
+.pcat { border-top: 1px dashed var(--border); }
+.pcat:first-of-type { border-top: 0; }
+.pcat-h { cursor: pointer; padding: 9px 0; }
+.pcat-h b { display: inline-flex; align-items: center; gap: 4px; }
+.pcat-h .chev { width: 15px; height: 15px; stroke: var(--muted); fill: none; stroke-width: 2; transition: transform .15s; }
+.pcat.open .chev { transform: rotate(180deg); }
+.pcat-b { background: var(--surface2); border-radius: 12px; padding: 4px 12px; margin-bottom: 8px; }
+.pcat-b .irow { font-size: 13px; }
+
+div.mycard { position: relative; cursor: default; }
+.mycard .mc-h { all: unset; display: flex; flex-direction: column; gap: 2px; cursor: pointer; width: 100%; box-sizing: border-box; padding-right: 26px; }
+.mycard .mc-h span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.mycard .mc-h b { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mycard .mc-h small { font-size: 11.5px; color: var(--muted); }
+.mycard .mc-edit { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; opacity: .8; }
+.mycard.open { grid-column: 1 / -1; }
+.mc-items { margin-top: 10px; }
+.mc-items .irow { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 13px; border-top: 1px dashed var(--border); }
+.mc-items .irow:first-child { border-top: 0; }
+.mc-items .irow.tot { font-weight: 600; color: var(--muted); }
