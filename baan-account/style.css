@@ -488,3 +488,11 @@ div.mycard { position: relative; cursor: default; }
 .mc-items .irow { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 13px; border-top: 1px dashed var(--border); }
 .mc-items .irow:first-child { border-top: 0; }
 .mc-items .irow.tot { font-weight: 600; color: var(--muted); }
+
+/* รอบ 10 */
+button.pmlbl { border: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+.ympick { display: flex; gap: 8px; margin: -4px 0 12px; }
+.ympick select { flex: 1; min-width: 0; }
+.cvh { border-left: 5px solid var(--ca, var(--accent)); padding-left: 10px; }
+.potsum.two { grid-template-columns: 1fr 1fr; }
+.modal .mc-items { max-height: 45vh; overflow: auto; }
