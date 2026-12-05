@@ -542,3 +542,15 @@ html.nolock, html.nolock body { overflow: hidden; }
 #pfpop { z-index: 70; }
 .cdcatb { display: flex; width: 100%; justify-content: space-between; align-items: center; border: 1px dashed var(--border); background: transparent; border-radius: 12px; padding: 9px 12px; margin-top: 8px; font: inherit; color: inherit; cursor: pointer; }
 .cdcats { margin-top: 8px; } .cdcg { margin-bottom: 8px; }
+
+/* รอบ 13 */
+.rgbar { margin: 4px 0 10px; }
+.rgchips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.rgchips::-webkit-scrollbar { display: none; }
+.rgchips .chip { white-space: nowrap; flex: 0 0 auto; padding: 5px 11px; font-size: 13px; }
+.rglbl { margin: 6px 2px 0; font-size: 13px; color: var(--muted); }
+.rgcustom { margin-top: 8px; background: var(--surface2); border-radius: 14px; padding: 10px; }
+.rgcustom .fl { display: block; margin: 4px 0 6px; font-size: 12.5px; color: var(--muted); }
+.rgcustom .ympick { margin: 0; }
+.cvq { display: flex; gap: 6px; margin: -2px 0 10px; }
+.cvq .chip { padding: 4px 11px; font-size: 13px; }
