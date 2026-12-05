@@ -164,9 +164,9 @@
     o = o || {};
     const modes = o.modes || ['day', 'week', 'month', 'year'];
     const r = range(st.mode, st.anchor);
-    return `<div class="pbar">
-      <div class="seg">${modes.map((m) => `<button class="${st.mode === m ? 'on' : ''}" data-act="p-mode" data-k="${k}" data-v="${m}">${MODE_TH[m]}</button>`).join('')}</div>
-      <div class="nav"><button class="icon" data-act="p-prev" data-k="${k}" aria-label="ก่อนหน้า">${ICON.prev}</button><button class="plabel" data-act="p-pick" data-k="${k}" aria-label="เลือกวันที่">${r.label} <span class="caret">▾</span></button><button class="icon" data-act="p-next" data-k="${k}" aria-label="ถัดไป">${ICON.next}</button>${o.noToday ? '' : `<button class="btn sm ghost" data-act="p-today" data-k="${k}">วันนี้</button>`}</div>
+    return `<div class="pbar pstick">
+      <div class="pr1"><div class="seg">${modes.map((m) => `<button class="${st.mode === m ? 'on' : ''}" data-act="p-mode" data-k="${k}" data-v="${m}">${MODE_TH[m]}</button>`).join('')}</div>${o.noToday ? '' : `<button class="btn sm ghost" data-act="p-today" data-k="${k}" ${modes.includes('day') && st.mode === 'day' && st.anchor === today() ? 'disabled' : ''}>วันนี้</button>`}</div>
+      <div class="nav pr2"><button class="icon" data-act="p-prev" data-k="${k}" aria-label="ก่อนหน้า">${ICON.prev}</button><button class="plabel" data-act="p-pick" data-k="${k}" aria-label="เลือกวันที่">${r.label} <span class="caret">▾</span></button><button class="icon" data-act="p-next" data-k="${k}" aria-label="ถัดไป">${ICON.next}</button>${o.extra || ''}</div>
     </div>`;
   }
   const stOf = (k) => (k === 'shop' ? state.shopUI : state[k]);
@@ -677,8 +677,7 @@
 
     v.innerHTML = `
       ${localBanner()}
-      ${periodBar('dash', d)}
-      <div class="filters">${personSelect('dashPerson', d.person, 'data-change="dash-person"')}</div>
+      ${periodBar('dash', d, { extra: personSelect('dashPerson', d.person, 'data-change="dash-person"') })}
       <div class="kpis">
         <div class="kpi k-inc"><span>รายรับ</span><b class="inc">${money(inc)}</b></div>
         <div class="kpi k-exp"><span>รายจ่าย</span><b class="exp">${money(exp)}</b></div>
@@ -1070,7 +1069,7 @@
       }
       return `<div class="pmwrap ${isOpen ? 'open' : ''}"><div class="pmrow" data-act="pm-row" data-v="${m}"><span class="pml">${ymLabel(m)}</span>${st.map((x) => `<span class="${x.bal < 0 ? 'exp' : ''}">${money(x.bal)}</span>`).join('')}<b>${money(sum)}</b>${ICON.chev}</div>${body}</div>`;
     }).join('');
-    return `<div class="card c-pot"><div class="pbar" style="margin-bottom:10px"><h2>เงินแต่ละกอง</h2><button class="btn sm primary" data-act="move-open" data-i="-1">+ เงินเข้า / ออก</button></div>
+    return `<div class="card c-pot"><div class="pbar" style="margin-bottom:10px"><h2>เงินแต่ละกอง<button class="icon tiny nm-edit" data-act="names-open" aria-label="แก้ชื่อกอง">${ICON.edit}</button></h2><button class="btn sm primary" data-act="move-open" data-i="-1">+ เงินเข้า / ออก</button></div>
       <div class="pmnav"><button class="icon" data-act="pm-step" data-d="-1" aria-label="เดือนก่อน">${ICON.prev}</button><button class="pmlbl" data-act="pm-pick">${esc(range('month', ym + '-01').label)} <span class="caret">▾</span></button><button class="icon" data-act="pm-step" data-d="1" aria-label="เดือนถัดไป">${ICON.next}</button>${ym !== now ? '<button class="btn sm" data-act="pm-now">เดือนนี้</button>' : ''}</div>
       ${state.potPick ? ymPick('pm-sel', ym) : ''}
       <div class="pots">${[0, 1, 2].map((i) => `<button class="pot ${state.potOpen === i ? 'on' : ''}" data-act="pot-open" data-i="${i}" style="--pc:var(--pot${i})"><span class="pn">${esc(cfg.names[i])}</span><b class="${ms[i].bal < 0 ? 'exp' : ''}">${money(ms[i].bal)}</b><small>ยกมา ${money(ms[i].open)}<br>เข้า ${money(ms[i].inn)} · ออก ${money(ms[i].out)}</small></button>`).join('')}</div>
@@ -1159,7 +1158,7 @@
       ${capCardHtml(u)}
 
       ${periodBar('shop', u)}
-      <div class="card c-pot"><h2>การแบ่งกำไรช่วงนี้</h2>${rgBar('split', r)}
+      <div class="card c-pot"><h2>การแบ่งกำไรช่วงนี้<button class="icon tiny nm-edit" data-act="names-open" aria-label="แก้ชื่อกอง">${ICON.edit}</button></h2>${rgBar('split', r)}
         <div class="split">${[0, 1, 2].map((i) => `<div class="srow"><div>${esc(cfg.names[i])}</div><b>${money(parts[i])}</b></div>`).join('')}</div></div>
       <div class="card c-shop"><h2>ยอดขาย ต้นทุน กำไร</h2><p class="lead">${u.mode === 'day' ? '7 วันล่าสุด' : u.mode === 'year' ? 'รายเดือน' : 'รายวัน'}</p>
         <div class="chips" style="margin-bottom:10px">${active.map((s) => `<button class="chip ${u.series[s.key] ? 'on' : ''}" data-act="shop-ser" data-v="${s.key}">${s.name}</button>`).join('')}</div>
@@ -1333,6 +1332,10 @@
     $('#status').innerHTML = greeting();
     $('#demo').innerHTML = DB.live ? '' : '<div class="demopill">⚠️ ยังไม่ได้เชื่อมต่อ Supabase · ข้อมูลอยู่ในเครื่องนี้เท่านั้น ไม่ขึ้นเครื่องอื่น</div>';
   }
+  function syncHeader() {
+    const h = document.querySelector('header.top');
+    if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px');
+  }
   function fitPills(root) {
     (root || document).querySelectorAll('.mcp em').forEach((e) => {
       e.style.fontSize = ''; let fs = 15; e.style.fontSize = fs + 'px';
@@ -1345,7 +1348,7 @@
     const v = $('#view');
     ({ dash: viewDash, add: viewAdd, list: viewList, shop: viewShop, ana: viewAna, settings: viewSettings }[state.tab] || viewDash)(v);
     document.querySelectorAll('[data-chart]').forEach((box) => { box.scrollLeft = box.scrollWidth; });
-    fitPills();
+    fitPills(); syncHeader();
     if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
   }
   function route() {
@@ -1380,7 +1383,7 @@
       case 'p-pick': openPicker(k); break;
       case 'pk-save': applyPicker(k); break;
       case 'pk-today': stOf(k).anchor = today(); state.sel = {}; closeModal(); render(true); break;
-      case 'p-today': { stOf(k).anchor = today(); state.sel = {}; render(true); break; }
+      case 'p-today': { const st = stOf(k); st.anchor = today(); if (k !== 'ana') st.mode = 'day'; state.sel = {}; state.anaOpen = new Set(); render(true); break; }
       case 'drill': state.dash.mode = el.dataset.m; state.dash.anchor = el.dataset.date; state.sel = {}; render(); break;
       case 'dash-cattype': state.dash.catType = v; render(true); break;
       case 'person-tab': state.personTab[el.dataset.p] = v; render(true); break;
@@ -1625,7 +1628,7 @@
     route();
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitPills());
-  window.addEventListener('resize', () => fitPills());
+  window.addEventListener('resize', () => { fitPills(); syncHeader(); });
   window.__app = { state, render, boot };
   boot();
 })();
