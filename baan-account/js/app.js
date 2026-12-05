@@ -343,11 +343,17 @@
       return { v: round2(inn - out), bal: true, two: true, inn, out };
     }
     if (kind === 'free') return { v: capCalc(ALL_FROM, ALL_TO).free, bal: true, sub: 'ทุนที่เหลือรวม' };
-    if (kind === 'pot') return { v: potStats()[Number(a)].bal, bal: true, sub: 'ในกอง' };
+    if (kind === 'pot') {
+      const pi = Number(a); let inn = 0, out = 0;
+      potEvents().forEach((e) => { if (e.p === pi && e.d >= r.from && e.d <= r.to) { if (e.a >= 0) inn += e.a; else out -= e.a; } });
+      inn = round2(inn); out = round2(out);
+      return { v: round2(inn - out), bal: true, two: true, inn, out };
+    }
     const type = kind === 'inc' ? 'income' : 'expense';
     let l = state.tx.filter((t) => t.type === type && inR(t));
     if (a === 'cat') l = l.filter((t) => t.category === b); else if (a === 'person') l = l.filter((t) => t.person === b);
-    return { v: round2(sumBy(l, (t) => t.amount)), type, sub: `${l.length} รายการ` };
+    const sum = round2(sumBy(l, (t) => t.amount));
+    return { v: sum, type, two: true, inn: type === 'income' ? sum : 0, out: type === 'expense' ? sum : 0 };
   }
   function cardHtml(c, prev) {
     const x = cardValue(c), warn = cardOverlaps(c).length;
@@ -409,7 +415,8 @@
       <div class="mg">${MONTHS_S.map((n, k) => { const ym = `${py}-${pad(k + 1)}`; return `<button class="${v.sel === 'month' && ym === v.ym ? 'on' : ''} ${have.has(ym) ? '' : 'dim'}" data-act="cv-m" data-v="${ym}">${n}</button>`; }).join('')}</div></div>` : '';
     const fl = isWho(c) && catCount(c) ? `<div class="cvf">นับเฉพาะหมวด: ${esc([...(c.catsIn || []), ...(c.catsOut || [])].join(', '))}</div>` : '';
     const html = `<div class="cvhead"><h3 class="cvh" style="--ca:${esc(c.color)}">${esc(c.emoji)} ${esc(c.name)}</h3><button class="icon" data-act="modal-close" aria-label="ปิด">✕</button></div>
-      ${it.note ? '' : `<div class="cvnet">สุทธิ <b class="${net < 0 ? 'exp' : ''}">${money(net)}</b><small>${cvLabel(v)}</small></div>`}
+      ${it.note ? '' : `<div class="cvnet">${only ? 'รวม' : 'สุทธิ'} <b class="${only ? (only === 'inc' ? 'inc' : 'exp') : net < 0 ? 'exp' : ''}">${money(only ? Math.abs(net) : net)}</b><small>${cvLabel(v)}</small></div>`}
+      ${kind === 'pot' ? `<div class="cvf">คงเหลือสะสมของกอง <b>${money(potStats()[Number(String(c.src).split('|')[1])].bal)}</b></div>` : ''}
       <div class="pmnav"><button class="icon" data-act="cv-step" data-d="-1" aria-label="เดือนก่อน">${ICON.prev}</button><button class="pmlbl" data-act="cv-pick">${esc(cvLabel(v))} <span class="caret">▾</span></button><button class="icon" data-act="cv-step" data-d="1" aria-label="เดือนถัดไป">${ICON.next}</button></div>
       <div class="cvq"><button class="chip ${v.sel === 'range' ? 'on' : ''}" data-act="cv-range">ตามหน้าสรุป</button><button class="chip ${v.sel === 'all' ? 'on' : ''}" data-act="cv-all">ทั้งหมด</button></div>
       ${grid}${fl}${cardOverlaps(c).map((o) => `<div class="cdwarn">⚠ ${esc(overlapText(o))}</div>`).join('')}
