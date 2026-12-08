@@ -167,6 +167,26 @@
       return { tx: tx.length, shop: shop.length, moves: moves.length };
     },
 
+    // ล้างข้อมูลทั้งตาราง (kind: tx | shop | moves)
+    async clearTable(kind) {
+      const tbl = { tx: 'transactions', shop: 'shop_days', moves: 'pot_moves' }[kind];
+      if (!tbl) throw new Error('ไม่รู้จักข้อมูลชนิดนี้');
+      if (live) {
+        const { error } = await sb.from(tbl).delete().gte('date', '0000-01-01');
+        if (error) throw error;
+        return;
+      }
+      LS.set(kind, []);
+    },
+    // นำเข้าจากไฟล์สำรอง (เพิ่มต่อท้าย ไม่ลบของเดิม)
+    async restoreData(o) {
+      const tx = Array.isArray(o.tx) ? o.tx : [], shop = Array.isArray(o.shop) ? o.shop : [], moves = Array.isArray(o.moves) ? o.moves : [];
+      for (let i = 0; i < tx.length; i += 200) await DB.addTx(tx.slice(i, i + 200).map((r) => ({ date: r.date, type: r.type, amount: r.amount, category: r.category, description: r.description || '', person: r.person || '', pot: r.pot })));
+      for (const r of shop) await DB.saveShop(r);
+      for (const r of moves) await DB.addMove(r);
+      return { tx: tx.length, shop: shop.length, moves: moves.length };
+    },
+
     async setSetting(key, value) {
       if (live) {
         const { error } = await sb.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });

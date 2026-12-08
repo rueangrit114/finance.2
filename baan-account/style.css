@@ -571,3 +571,21 @@ html.nolock, html.nolock body { overflow: hidden; }
 .nm-edit { width: 26px; height: 26px; margin-left: 6px; vertical-align: middle; }
 .nm-edit svg { width: 15px; height: 15px; }
 .card .pbar.pstick { position: static; }
+
+/* รอบ 17: ช่องสรุป · โซนอันตราย · ตัวเลือกการ์ด */
+.kbtn { text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; -webkit-tap-highlight-color: transparent; }
+.kbtn:active { transform: scale(.98); }
+.kbar { display: flex; justify-content: space-between; align-items: center; margin: -4px 0 6px; min-height: 28px; }
+.kbar .btn.sm { padding: 4px 10px; font-size: 12.5px; }
+.kwrap { position: relative; min-width: 0; }
+.kwrap .kpi { opacity: .85; }
+.kx { position: absolute; top: -7px; right: -5px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--expense); font-size: 12px; line-height: 1; cursor: pointer; box-shadow: var(--shadow); }
+.kadd { display: grid; place-items: center; background: transparent; border: 2px dashed var(--border); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; box-shadow: none; }
+.kaddc { margin: -6px 0 12px; }
+.kh { display: flex; justify-content: space-between; margin: 12px 0 4px; font-size: 14px; }
+.irow.dv.tap { cursor: pointer; }
+.irow.dv.tot { border-top: 2px solid var(--border); margin-top: 6px; padding-top: 8px; font-weight: 600; }
+.dzbox { margin-top: 14px; padding: 12px; border: 1px solid color-mix(in srgb, var(--expense) 40%, var(--border)); border-radius: var(--r); display: grid; gap: 8px; }
+.chk { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.chk input { width: 18px; height: 18px; }
+.cduse { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 10px; }
