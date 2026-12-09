@@ -97,7 +97,7 @@
     add: { date: today(), person: '', text: '', rows: [], help: false, potMode: 'auto' },
     ana: { mode: 'month', anchor: today() },
     shopUI: { mode: 'month', anchor: today(), rg: { split: { k: 'bar' }, days: { k: 'bar' }, open: {} }, form: null, series: { sales: true, cost: true, profit: true } },
-    themeGroup: 'pastel', sel: {}, open: {}, personOpen: new Set(), catOpen: null, potOpen: -1, potMonth: '', potAll: false, potMonthOpen: '', personTab: {}, personCatOpen: new Set(), cardOpen: new Set(), cardView: null, potPick: false, cdCats: { in: [], out: [] }, cdUse: { inc: true, exp: true }, kpiEdit: false, kpiAdd: false, kpiView: null, kpiOpen: new Set(), dz: { tx: true, shop: true, moves: true, adj: true }, cdCatOpen: false, anaOpen: new Set(), lastLoad: Date.now(),
+    themeGroup: 'pastel', sel: {}, open: {}, personOpen: new Set(), catOpen: null, potOpen: -1, potMonth: '', potAll: false, potMonthOpen: '', personTab: {}, personCatOpen: new Set(), cardOpen: new Set(), cardView: null, potPick: false, cdCats: { in: [], out: [] }, cdUse: { inc: true, exp: true }, kpiEdit: false, kpiAdd: false, kpiView: null, kpiP: { sel: 'range', a: '', pick: false, py: 0 }, kpiOpen: new Set(), dz: { tx: true, shop: true, moves: true, adj: true }, cdCatOpen: false, anaOpen: new Set(), lastLoad: Date.now(),
   };
   const cache = {};
 
@@ -330,6 +330,8 @@
     const out = sumBy(state.tx.filter((t) => t.type === 'expense' && t.pot === 'c:' + c.id), (t) => t.amount);
     return { inn: round2(inn), out: round2(out), bal: round2(inn - out) };
   }
+  const adjLog = () => (Array.isArray(state.settings.adjLog) ? state.settings.adjLog : []);
+  const adjIn = (from, to) => round2(sumBy(adjLog().filter((e) => e.date >= from && e.date <= to), (e) => e.diff));
   function capCalc(from, to) {
     const l = inRange(state.tx, from, to).filter((t) => !isFam(t));
     const hand = round2(total(l, 'income') - total(l, 'expense'));
@@ -339,7 +341,7 @@
     inRange(state.tx, from, to).forEach((t) => { if (t.type === 'expense' && t.pot != null && psx[t.pot]) psx[t.pot].out += t.amount; });
     const bal = psx.map((x) => round2(x.inn - x.out));
     const potSum = round2(sumBy(bal, (x) => x));
-    const adj = from <= '0000-01-01' ? (Number(state.settings.cashAdj) || 0) : 0;
+    const adj = round2((from <= '0000-01-01' ? (Number(state.settings.cashAdj) || 0) : 0) + adjIn(from, to));
     return { hand, adj, psx, bal, potSum, free: round2(hand + adj - potSum) };
   }
   const ALL_FROM = '0000-01-01', ALL_TO = '9999-12-31';
@@ -540,26 +542,34 @@
   }
   function saveAdjust(clear) {
     const all = capCalc(ALL_FROM, ALL_TO);
-    let adj = 0;
-    if (!clear) {
-      const raw = $('#adjAmt').value.trim();
-      if (raw === '') return toast('พิมพ์เงินที่นับได้ก่อน', true);
-      adj = round2(num(raw) - (all.hand - all.potSum));
+    if (clear) {
+      state.settings.cashAdj = 0; state.settings.adjLog = []; saveSetting('cashAdj'); saveSetting('adjLog');
+      closeModal(); toast('ล้างการปรับแล้ว'); render(true); return;
     }
-    state.settings.cashAdj = adj; saveSetting('cashAdj'); closeModal(); toast(clear ? 'ล้างการปรับแล้ว' : 'ปรับยอดแล้ว ✓'); render(true);
+    const raw = $('#adjAmt').value.trim();
+    if (raw === '') return toast('พิมพ์เงินที่นับได้ก่อน', true);
+    const real = num(raw), diff = round2(real - all.free);
+    if (!diff) return toast('ยอดตรงกับเงินจริงอยู่แล้ว ไม่ต้องปรับ');
+    state.settings.adjLog = adjLog().concat([{ id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), date: today(), calc: all.free, real, diff }]);
+    saveSetting('adjLog'); closeModal(); toast('ปรับยอดแล้ว ✓'); render(true);
   }
 
 
   /* ================= ช่องสรุปด้านบน (แตะดู · จัดช่องได้) ================= */
   const KPI_ALL = { inc: 'รายรับ', exp: 'รายจ่าย', net: 'สุทธิ (รับ−จ่าย)', free: 'ทุนที่เหลือรวม', shop: 'กำไร' + shopName() + '', pots: 'เงินในกองรวม', stock: STOCK };
   const kpiIds = () => (Array.isArray(state.settings.kpis) ? state.settings.kpis.filter((x) => KPI_ALL[x]) : ['inc', 'exp', 'free']);
-  function kpiCtx() { const d = state.dash, r = range(d.mode, d.anchor); return { d, r, all: inRange(state.tx, r.from, r.to), list: personFilter(inRange(state.tx, r.from, r.to), d.person) }; }
-  function kpiVal(id) {
-    const { r, list } = kpiCtx();
+  function kpiR() {
+    const p = state.kpiP;
+    if (p.sel === 'all') return { from: ALL_FROM, to: ALL_TO, label: 'ทั้งหมดตั้งแต่เริ่มจด', all: true };
+    return p.sel === 'range' ? range(state.dash.mode, state.dash.anchor) : range(p.sel, p.a);
+  }
+  function kpiCtx(modal) { const d = state.dash, r = modal ? kpiR() : range(d.mode, d.anchor); return { d, r, all: inRange(state.tx, r.from, r.to), list: personFilter(inRange(state.tx, r.from, r.to), d.person) }; }
+  function kpiVal(id, modal) {
+    const { r, list } = kpiCtx(modal);
     if (id === 'inc') return { v: total(list, 'income'), cls: 'inc' };
     if (id === 'exp') return { v: total(list, 'expense'), cls: 'exp' };
     if (id === 'net') { const n = round2(total(list, 'income') - total(list, 'expense')); return { v: n, cls: n < 0 ? 'exp' : '' }; }
-    if (id === 'free') return { v: capCalc(ALL_FROM, ALL_TO).free, accent: true, sub: 'ในมือ ไม่รวมกอง' };
+    if (id === 'free') return { v: capCalc(ALL_FROM, modal ? r.to : ALL_TO).free, accent: true, sub: 'ในมือ ไม่รวมกอง' };
     if (id === 'shop') return { v: round2(sumBy(state.shopDays.filter((e) => e.date >= r.from && e.date <= r.to), (e) => e.profit)), cls: 'inc' };
     if (id === 'pots') return { v: capCalc(ALL_FROM, ALL_TO).potSum, sub: 'สะสมทั้งหมด' };
     return { v: total(list.filter((t) => t.category === STOCK), 'expense'), cls: 'exp' };
@@ -589,10 +599,89 @@
         ${o ? `<div class="pcat-b">${its.slice(0, 40).map(([k, it]) => `<div class="irow"><span>${esc(k)}${it.n > 1 ? ` <small class="muted">×${it.n}</small>` : ''}</span><b class="num">${money(it.amt)}</b></div>`).join('')}</div>` : ''}</div>`;
     }).join('');
   }
+
+  /* ตัวเลือกช่วงเวลาในหน้าต่างช่องสรุป */
+  function kpiNav(r) {
+    const p = state.kpiP, eff = p.sel === 'range' ? state.dash.mode : p.sel, all = p.sel === 'all';
+    const chip = (v, t) => `<button class="chip ${p.sel === v ? 'on' : ''}" data-act="kpi-psel" data-v="${v}">${t}</button>`;
+    const a = p.sel === 'range' ? state.dash.anchor : p.a || today(), py = p.py || Number(a.slice(0, 4));
+    let pick = '';
+    if (p.pick && (eff === 'month' || eff === 'year' || eff === 'day')) {
+      if (eff === 'day') pick = `<div class="mgrid"><input type="date" class="kdate" value="${a}" data-change="kpi-date"></div>`;
+      else if (eff === 'month') pick = `<div class="mgrid"><div class="mgy"><button class="icon" data-act="kpi-py" data-d="-1" aria-label="ปีก่อน">${ICON.prev}</button><b>พ.ศ. ${be(py)}</b><button class="icon" data-act="kpi-py" data-d="1" aria-label="ปีถัดไป">${ICON.next}</button></div><div class="mg">${MONTHS_S.map((n, k) => `<button class="${a.slice(0, 7) === py + '-' + pad(k + 1) ? 'on' : ''}" data-act="kpi-pm" data-v="${py}-${pad(k + 1)}">${n}</button>`).join('')}</div></div>`;
+      else { const y0 = py - 5; pick = `<div class="mgrid"><div class="mgy"><button class="icon" data-act="kpi-py" data-d="-12" aria-label="ก่อนหน้า">${ICON.prev}</button><b>เลือกปี</b><button class="icon" data-act="kpi-py" data-d="12" aria-label="ถัดไป">${ICON.next}</button></div><div class="mg">${Array.from({ length: 12 }, (_, k) => y0 + k).map((y) => `<button class="${Number(a.slice(0, 4)) === y ? 'on' : ''}" data-act="kpi-pyr" data-v="${y}">${be(y)}</button>`).join('')}</div></div>`; }
+    }
+    return `${all ? '' : `<div class="pmnav"><button class="icon" data-act="kpi-pstep" data-d="-1" aria-label="ก่อนหน้า">${ICON.prev}</button><button class="pmlbl" data-act="kpi-ppick">${esc(r.label)} ${p.sel === 'range' || eff === 'week' ? '' : '<span class="caret">▾</span>'}</button><button class="icon" data-act="kpi-pstep" data-d="1" aria-label="ถัดไป">${ICON.next}</button></div>`}
+      <div class="cvq">${chip('range', 'ตามหน้าสรุป')}${chip('day', 'วัน')}${chip('month', 'เดือน')}${chip('year', 'ปี')}${chip('all', 'ทั้งหมด')}</div>${pick}`;
+  }
+  /* ลำดับเหตุการณ์ที่กระทบทุนที่เหลือ (ใช้หาจุดน่าสงสัย) */
+  function freeEvents() {
+    const ev = [];
+    state.tx.forEach((t) => { if (!isFam(t)) { const potSpend = t.type === 'expense' && t.pot != null && /^[0-2]$/.test(String(t.pot)); if (!potSpend) ev.push([t.date, t.type === 'income' ? t.amount : -t.amount]); } });
+    state.shopDays.forEach((e) => { const a = entryAmounts(e); ev.push([e.date, -sumBy([0, 1, 2], (i) => a[i] || 0)]); });
+    state.moves.forEach((m) => ev.push([m.date, m.dir === 'in' ? -m.amount : m.amount]));
+    adjLog().forEach((e) => ev.push([e.date, e.diff]));
+    return ev.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  }
+  function kpiWarns(r) {
+    const out = [], fam = state.tx.filter((t) => !isFam(t) && t.date >= r.from && t.date <= r.to);
+    // 1 วันที่ไม่มีรายจ่ายเลย (ระหว่างวันแรกกับวันสุดท้ายที่จดในช่วง)
+    const ds = fam.map((t) => t.date).sort();
+    if (ds.length > 1) {
+      const hasExp = new Set(state.tx.filter((t) => t.type === 'expense').map((t) => t.date)), hasAny = new Set(state.tx.map((t) => t.date)), gaps = [];
+      for (let d = ds[0], n = 0; d <= ds[ds.length - 1] && n < 800; d = addDays(d, 1), n++) if (d <= today() && !hasExp.has(d)) gaps.push(d);
+      if (gaps.length) out.push({ t: `วันที่ไม่ได้จดรายจ่ายเลย ${gaps.length} วัน`, d: 'อาจลืมจด · ' + gaps.slice(-12).map(fmtShort).join(', ') + (gaps.length > 12 ? ' …' : '') });
+    }
+    // 2 รายการซ้ำ
+    const dup = new Map();
+    fam.forEach((t) => { const k = [t.date, t.type, t.amount, t.category, t.description || ''].join('|'); dup.set(k, (dup.get(k) || 0) + 1); });
+    const dl = [...dup.entries()].filter(([, n]) => n > 1);
+    if (dl.length) out.push({ t: `รายการที่จดซ้ำกัน ${dl.length} ชุด`, d: dl.slice(0, 8).map(([k, n]) => { const [d, ty, a, c, ds2] = k.split('|'); return `${fmtShort(d)} ${ds2 || c} ${money(Number(a))} ×${n}`; }).join(' · ') });
+    // 3 ทุนที่เหลือติดลบ
+    let run = Number(state.settings.cashAdj) || 0, min = 0, at = '';
+    freeEvents().forEach(([d, v]) => { run = round2(run + v); if (run < min) { min = run; at = d; } });
+    if (min < 0) out.push({ t: `ทุนที่เหลือเคยติดลบ ต่ำสุด ${money(min)}`, d: `ณ ${fmtShort(at)} · มักเกิดจากย้ายเงินเข้ากองมากกว่าเงินในมือ หรือจดรายจ่ายเกินรายรับ` });
+    return out;
+  }
+  function kpiFreeBody(r) {
+    const nm = allocCfg().names, key = (k) => state.kpiOpen.has(k);
+    const openB = r.all || r.from <= ALL_FROM ? 0 : capCalc(ALL_FROM, addDays(r.from, -1)).free;
+    const c = capCalc(r.from, r.to), endB = capCalc(ALL_FROM, r.to).free;
+    const fam = inRange(state.tx, r.from, r.to).filter((t) => !isFam(t));
+    const hi = total(fam, 'income'), he = total(fam, 'expense');
+    const line = (k, label, val, sign, kids, cls) => `<div class="irow dv ${kids ? 'tap' : ''}" ${kids ? `data-act="kpi-cat" data-k="${k}"` : ''}><span>${sign} ${label}${kids ? ` <i class="caret">${key(k) ? '▴' : '▾'}</i>` : ''}</span><b class="num ${cls || ''}">${money(val)}</b></div>${kids && key(k) ? `<div class="pcat-b">${kids}</div>` : ''}`;
+    const potKids = nm.map((n, i) => `<div class="irow"><span>${esc(n)} <small class="muted">เข้า ${money(c.psx[i].inn)} · ออก ${money(c.psx[i].out)}</small></span><b class="num">${money(c.bal[i])}</b></div>`).join('');
+    const log = adjLog().slice().sort((a, b) => (a.date < b.date ? 1 : -1)), legacy = Number(state.settings.cashAdj) || 0;
+    const adjIn2 = log.filter((e) => e.date >= r.from && e.date <= r.to);
+    const adjKids = adjIn2.length ? adjIn2.map((e) => `<div class="irow"><span>${fmtShort(e.date)}</span><b class="num ${e.diff < 0 ? 'exp' : 'inc'}">${money(e.diff)}</b></div>`).join('') : '';
+    const totAdj = round2(legacy + sumBy(log, (e) => e.diff));
+    const sec = (k, title, sub, inner) => `<div class="kcol"><button class="kch" data-act="kpi-cat" data-k="${k}"><span>${title}${sub ? ` <small class="muted">${sub}</small>` : ''}</span><i class="caret">${key(k) ? '▴' : '▾'}</i></button>${key(k) ? `<div class="kcb">${inner}</div>` : ''}</div>`;
+    // ส่วนต่างกับเงินจริง
+    const adjHtml = `${legacy ? `<div class="irow"><span>ปรับยอดก่อนหน้า (รวม) <small class="muted">ไม่ทราบวันที่</small></span><b class="num ${legacy < 0 ? 'exp' : 'inc'}">${money(legacy)}</b><button class="icon sm" data-act="adj-del" data-id="" aria-label="ลบ">✕</button></div>` : ''}
+      ${log.map((e) => `<div class="irow adjr"><span>${fmtShort(e.date)} <small class="muted">แอพคิด ${money(e.calc)} · นับได้ ${money(e.real)}</small></span><b class="num ${e.diff < 0 ? 'exp' : 'inc'}">${e.diff > 0 ? '+' : ''}${money(e.diff)}</b><button class="icon sm" data-act="adj-del" data-id="${e.id}" aria-label="ลบ">✕</button></div>`).join('')}
+      ${legacy || log.length ? `<div class="irow dv tot"><span>รวมส่วนต่างทั้งหมด</span><b class="num ${totAdj < 0 ? 'exp' : 'inc'}">${money(totAdj)}</b></div>` : '<div class="sidehint">ยังไม่เคยปรับยอด</div>'}
+      <p class="hint">ติดลบ = เงินจริงน้อยกว่าที่จดไว้ (อาจลืมจดรายจ่าย) · บวก = เงินจริงมากกว่าที่จดไว้ (อาจลืมจดรายรับ หรือจดรายจ่ายเกิน)</p>`;
+    // รายเดือนของปีที่เลือก
+    const y = Number((r.all ? today() : r.to).slice(0, 4));
+    const months = Array.from({ length: 12 }, (_, k) => { const ym = `${y}-${pad(k + 1)}`, f = ym + '-01', t = ym + '-31', cc = capCalc(f, t), o = capCalc(ALL_FROM, addDays(f, -1)).free, e2 = capCalc(ALL_FROM, t).free;
+      const fm = inRange(state.tx, f, t).filter((x) => !isFam(x)); return { ym, k, o, e: e2, inn: total(fm, 'income'), out: total(fm, 'expense'), adj: cc.adj - (0), pots: cc.potSum }; }).filter((m) => m.inn || m.out || m.adj || m.pots || m.o !== m.e);
+    const mHtml = months.length ? months.map((m) => `<div class="irow kmr" data-act="kpi-pmonth" data-v="${m.ym}"><span><b>${MONTHS[m.k]}</b><small class="muted">ต้น ${money(m.o)} · รับ +${money(m.inn)} · จ่าย −${money(m.out)}${m.pots ? ` · กอง ${m.pots > 0 ? '−' : '+'}${money(Math.abs(m.pots))}` : ''}${m.adj ? ` · ปรับ ${m.adj > 0 ? '+' : ''}${money(m.adj)}` : ''}</small></span><b class="num ${m.e < 0 ? 'exp' : ''}">${money(m.e)}</b></div>`).join('') : '<div class="sidehint">ปีนี้ยังไม่มีรายการ</div>';
+    const w = kpiWarns(r);
+    return `<div class="irow dv"><span>ต้นช่วง</span><b class="num">${money(openB)}</b></div>
+      ${line('f-i', 'รายรับในมือ', hi, '＋', kpiGroups(fam, 'income', 'f-i2'), 'inc')}
+      ${line('f-e', 'รายจ่ายในมือ', he, '−', kpiGroups(fam, 'expense', 'f-e2'), 'exp')}
+      ${c.adj ? line('f-a', 'ปรับยอดให้ตรงเงินจริง', c.adj, c.adj < 0 ? '−' : '＋', adjKids || '', c.adj < 0 ? 'exp' : 'inc') : ''}
+      ${line('f-p', 'ย้ายเข้ากอง (สุทธิ)', c.potSum, c.potSum < 0 ? '＋' : '−', potKids)}
+      <div class="irow dv tot"><span>＝ สิ้นช่วง</span><b class="num ${endB < 0 ? 'exp' : ''}">${money(endB)}</b></div>
+      <div class="actions"><button class="btn" data-act="kpi-adjust">ปรับให้ตรงเงินจริง</button></div>
+      ${sec('s-adj', 'ส่วนต่างกับเงินจริง', legacy || log.length ? money(totAdj) : '', adjHtml)}
+      ${sec('s-mon', 'รายเดือนปี ' + be(y), 'แตะเดือนเพื่อดู', mHtml)}
+      ${w.length ? sec('s-warn', '🔎 จุดน่าสงสัย', w.length + ' ข้อ', w.map((x) => `<div class="kwarn"><b>${esc(x.t)}</b><small class="muted">${esc(x.d)}</small></div>`).join('')) : ''}`;
+  }
   function kpiModal() {
     const id = state.kpiView; if (!id) return closeModal();
-    const { r, d, list } = kpiCtx(), x = kpiVal(id);
-    const per = `<small class="muted">${esc(r.label)}${d.person ? ' · ' + esc(d.person) : ''}</small>`;
+    const { r, d, list } = kpiCtx(true), x = kpiVal(id, true);
+    const per = d.person ? `<small class="muted">เฉพาะ ${esc(d.person)}</small>` : '';
     let body = '';
     if (id === 'inc' || id === 'exp' || id === 'stock') {
       const ty = id === 'inc' ? 'income' : 'expense';
@@ -606,26 +695,17 @@
       const c = capCalc(ALL_FROM, ALL_TO), nm = allocCfg().names;
       body = nm.map((n, i) => `<div class="irow"><span>${esc(n)} <small class="muted">เข้า ${money(c.psx[i].inn)} · ออก ${money(c.psx[i].out)}</small></span><b class="num">${money(c.bal[i])}</b></div>`).join('');
     } else {
-      const c = capCalc(ALL_FROM, ALL_TO), nm = allocCfg().names, fam = state.tx.filter((t) => !isFam(t));
-      const line = (k, label, val, sign, kids) => `<div class="irow dv ${kids ? 'tap' : ''}" ${kids ? `data-act="kpi-cat" data-k="${k}"` : ''}><span>${sign} ${label}</span><b class="num">${money(val)}</b></div>${kids && state.kpiOpen.has(k) ? `<div class="pcat-b">${kids}</div>` : ''}`;
-      const hi = total(fam, 'income'), he = total(fam, 'expense');
-      body = `<p class="lead">คำนวณจากทุกรายการที่จดไว้ทั้งหมด (ไม่ใช่เฉพาะช่วงที่เลือก)</p>
-        ${line('f-i', 'รายรับในมือ', hi, '＋', kpiGroups(fam, 'income', 'f-i2'))}
-        ${line('f-e', 'รายจ่ายในมือ', he, '−', kpiGroups(fam, 'expense', 'f-e2'))}
-        ${c.adj ? line('', 'ปรับยอดให้ตรงเงินจริง', c.adj, c.adj < 0 ? '−' : '＋') : ''}
-        ${nm.map((n, i) => line('', 'เงินในกอง ' + esc(n), c.bal[i], '−')).join('')}
-        <div class="irow dv tot"><span>＝ ทุนที่เหลือ</span><b class="num">${money(c.free)}</b></div>
-        <div class="actions"><button class="btn" data-act="kpi-adjust">ปรับยอดให้ตรงเงินจริง</button></div>`;
+      body = kpiFreeBody(r);
     }
     const html = `<div class="cvhead"><h3 class="cvh">${esc(KPI_ALL[id])}</h3><button class="icon" data-act="modal-close" aria-label="ปิด">✕</button></div>
-      <div class="cvnet"><b class="${x.cls || ''}">${money(x.v)}</b>${id === 'free' || id === 'pots' ? '' : per}</div><div class="cvlist">${body}</div>`;
+      <div class="cvnet">${id === 'free' ? '<small>คงเหลือ ณ สิ้นช่วง</small> ' : ''}<b class="${x.cls || ''}">${money(x.v)}</b>${id === 'pots' ? '' : per}</div>${id === 'pots' ? '' : kpiNav(r)}<div class="cvlist">${body}</div>`;
     const ex = $('#modal');
     if (ex && ex.dataset.cv) ex.querySelector('.modal').innerHTML = html;
     else { openModal(html); const m = $('#modal'); m.dataset.cv = '1'; m.classList.add('center'); }
   }
 
   /* ================= โซนอันตราย: สำรอง · นำเข้า · ล้างข้อมูล ================= */
-  function backupObj() { return { app: 'baan-account', version: 1, at: new Date().toISOString(), tx: state.tx, shop: state.shopDays, moves: state.moves, cashAdj: Number(state.settings.cashAdj) || 0 }; }
+  function backupObj() { return { app: 'baan-account', version: 1, at: new Date().toISOString(), tx: state.tx, shop: state.shopDays, moves: state.moves, cashAdj: Number(state.settings.cashAdj) || 0, adjLog: adjLog() }; }
   function downloadBackup(tag) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(backupObj())], { type: 'application/json' }));
@@ -657,7 +737,7 @@
       if (z.tx) { await DB.clearTable('tx'); state.tx = []; }
       if (z.shop) { await DB.clearTable('shop'); state.shopDays = []; }
       if (z.moves) { await DB.clearTable('moves'); state.moves = []; }
-      if (z.adj) { state.settings.cashAdj = 0; await saveSetting('cashAdj'); }
+      if (z.adj) { state.settings.cashAdj = 0; state.settings.adjLog = []; await saveSetting('cashAdj'); await saveSetting('adjLog'); }
       closeModal(); toast('ล้างข้อมูลแล้ว ✓ เริ่มจดใหม่ได้เลย'); render(true);
     } catch (e) { toast('ล้างไม่สำเร็จ: ' + (e.message || e), true); btn.disabled = false; }
   }
@@ -669,6 +749,7 @@
       if (!confirm(`นำเข้า ${n} รายการ เพิ่มต่อท้ายข้อมูลที่มีอยู่ ?\n(ถ้าอยากให้เหลือแต่ของในไฟล์ ให้ล้างข้อมูลก่อน)`)) return;
       await DB.restoreData(o);
       const dd = await DB.loadAll(); state.tx = dd.tx; state.shopDays = dd.shop; state.moves = dd.moves || [];
+      if (Array.isArray(o.adjLog) && o.adjLog.length && !adjLog().length) { state.settings.adjLog = o.adjLog; saveSetting('adjLog'); }
       if (o.cashAdj && !state.settings.cashAdj) { state.settings.cashAdj = Number(o.cashAdj) || 0; saveSetting('cashAdj'); }
       toast(`นำเข้าแล้ว ${n} รายการ ✓`); render(true);
     } catch (e) { toast('นำเข้าไม่สำเร็จ: ' + (e.message || e), true); }
@@ -1623,7 +1704,15 @@
         if (confirm('คืนหมวดหมู่และคำสำคัญเป็นค่าเริ่มต้น ?')) { state.settings.categories = JSON.parse(JSON.stringify(P.DEFAULT_CATEGORIES)); saveSetting('categories'); render(true); }
         break;
       case 'export': exportCsv(v); break;
-      case 'kpi-open': state.kpiView = v; kpiModal(); break;
+      case 'kpi-open': state.kpiView = v; state.kpiP = { sel: 'range', a: state.dash.anchor || today(), pick: false, py: 0 }; kpiModal(); break;
+      case 'kpi-psel': { const p = state.kpiP; if (p.sel === 'range') p.a = state.dash.anchor; else if (p.sel === 'all') p.a = today(); p.sel = v; p.pick = false; p.py = 0; kpiModal(); break; }
+      case 'kpi-pstep': { const p = state.kpiP; if (p.sel === 'all') break; if (p.sel === 'range') { p.sel = state.dash.mode; p.a = state.dash.anchor; } p.a = step(p.sel, p.a, Number(el.dataset.d)); p.py = 0; kpiModal(); break; }
+      case 'kpi-ppick': { const p = state.kpiP; if (p.sel === 'range' || p.sel === 'week') break; p.pick = !p.pick; p.py = Number((p.a || today()).slice(0, 4)); kpiModal(); break; }
+      case 'kpi-py': { const p = state.kpiP; p.py = (p.py || Number(p.a.slice(0, 4))) + Number(el.dataset.d); kpiModal(); break; }
+      case 'kpi-pm': { const p = state.kpiP; p.a = v + '-15'; p.pick = false; kpiModal(); break; }
+      case 'kpi-pyr': { const p = state.kpiP; p.a = v + '-06-15'; p.pick = false; kpiModal(); break; }
+      case 'kpi-pmonth': { const p = state.kpiP; p.sel = 'month'; p.a = v + '-15'; p.pick = false; p.py = 0; kpiModal(); break; }
+      case 'adj-del': { if (!confirm('ลบรายการปรับยอดนี้?')) break; if (el.dataset.id) { state.settings.adjLog = adjLog().filter((e) => e.id !== el.dataset.id); saveSetting('adjLog'); } else { state.settings.cashAdj = 0; saveSetting('cashAdj'); } render(true); kpiModal(); break; }
       case 'kpi-cat': if (state.kpiOpen.has(el.dataset.k)) state.kpiOpen.delete(el.dataset.k); else state.kpiOpen.add(el.dataset.k); kpiModal(); break;
       case 'kpi-adjust': closeModal(); openAdjust(); break;
       case 'kpi-edit': state.kpiEdit = !state.kpiEdit; state.kpiAdd = false; render(true); break;
@@ -1713,6 +1802,7 @@
     const el = e.target, kind = el.dataset.change;
     if (el.id === 'restoreFile') { if (el.files[0]) restoreFile(el.files[0]); el.value = ''; return; }
     if (!kind) return;
+    if (kind === 'kpi-date') { if (el.value) { state.kpiP.a = el.value; state.kpiP.pick = false; kpiModal(); } return; }
     if (kind === 'dz-tick') { state.dz[el.dataset.k] = el.checked; return; }
     if (kind === 'dash-person') { state.dash.person = el.value; state.sel = {}; render(true); }
     else if (kind === 'pm-sel') { state.potMonth = ymFromSel(el); render(true); }
@@ -1761,6 +1851,7 @@
     if (s.cashAdj != null) st.cashAdj = Number(s.cashAdj) || 0;
     if (Array.isArray(s.cards)) st.cards = s.cards;
     if (Array.isArray(s.kpis)) st.kpis = s.kpis;
+    if (Array.isArray(s.adjLog)) st.adjLog = s.adjLog;
     if (typeof s.greeting === 'string') st.greeting = s.greeting;
     ['appName', 'shopName', 'shopForm'].forEach((k) => { if (typeof s[k] === 'string') st[k] = s[k]; });
     state.shopUI.form = null;
