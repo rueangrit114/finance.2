@@ -97,7 +97,7 @@
     add: { date: today(), person: '', text: '', rows: [], help: false, potMode: 'auto' },
     ana: { mode: 'month', anchor: today() },
     shopUI: { mode: 'month', anchor: today(), rg: { split: { k: 'bar' }, days: { k: 'bar' }, open: {} }, form: null, series: { sales: true, cost: true, profit: true } },
-    themeGroup: 'pastel', sel: {}, open: {}, personOpen: new Set(), catOpen: null, potOpen: -1, potMonth: '', potAll: false, potMonthOpen: '', personTab: {}, personCatOpen: new Set(), cardOpen: new Set(), cardView: null, potPick: false, cdCats: { in: [], out: [] }, cdUse: { inc: true, exp: true }, kpiEdit: false, kpiAdd: false, kpiView: null, kpiP: { sel: 'range', a: '', pick: false, py: 0 }, kpiOpen: new Set(), dz: { tx: true, shop: true, moves: true, adj: true }, cdCatOpen: false, anaOpen: new Set(), lastLoad: Date.now(),
+    themeGroup: 'pastel', sel: {}, open: {}, personOpen: new Set(), catOpen: null, potOpen: -1, potMonth: '', potAll: false, potMonthOpen: '', personTab: {}, personCatOpen: new Set(), cardOpen: new Set(), cardView: null, potPick: false, cdCats: { in: [], out: [] }, cdUse: { inc: true, exp: true }, kpiEdit: false, kpiAdd: false, kpiView: null, kpiP: { sel: 'range', a: '', pick: false, py: 0 }, kpiBase: null, fcOn: false, fcArgs: null, fcTab: null, fcView: 'cat', kpiOpen: new Set(), dz: { tx: true, shop: true, moves: true, adj: true }, cdCatOpen: false, anaOpen: new Set(), lastLoad: Date.now(),
   };
   const cache = {};
 
@@ -234,11 +234,11 @@
     return { key: t.pot, label: c ? c.emoji + ' ' + c.name : 'การ์ดที่ลบแล้ว', color: c ? c.color : '#a7a9ad' };
   }
   const srcTag = (t) => { if (t.type !== 'expense') return ''; const x = srcInfo(t); return `<span class="src ${x.hand ? 'hand' : ''}" style="${x.color ? '--sc:' + x.color : ''}">${esc(x.label)}</span>`; };
-  function srcSummary(list) {
+  function srcSummary(list, d) {
     const m = new Map();
     list.filter((t) => t.type === 'expense').forEach((t) => { const x = srcInfo(t); const o = m.get(x.key) || Object.assign({ amt: 0 }, x); o.amt += t.amount; m.set(x.key, o); });
     if (!m.size) return '';
-    return `<div class="srcsum"><small class="muted">จ่ายจาก</small>${[...m.values()].sort((a, b) => b.amt - a.amt).map((o) => `<span class="src ${o.hand ? 'hand' : ''}" style="${o.color ? '--sc:' + o.color : ''}">${esc(o.label)} ${money(o.amt)}</span>`).join('')}</div>`;
+    return `<div class="srcsum"><small class="muted">จ่ายจาก</small>${[...m.values()].sort((a, b) => b.amt - a.amt).map((o) => `<span class="src ${o.hand ? 'hand' : ''}" ${d ? `data-act="fc-open" data-k="src" data-v="${esc(o.key)}" data-d="${d}"` : ''} style="${o.color ? '--sc:' + o.color : ''}">${esc(o.label)} ${money(o.amt)}</span>`).join('')}</div>`;
   }
   function srcFilterOptions(sel) {
     return opt('', 'จ่ายจากทุกที่', !sel) + opt('hand', 'เงินในมือ', sel === 'hand') + allocCfg().names.map((n, i) => opt(String(i), n, sel === String(i))).join('') + (state.settings.cards || []).filter((c) => c.wallet).map((c) => opt('c:' + c.id, c.emoji + ' ' + c.name, sel === 'c:' + c.id)).join('');
@@ -320,7 +320,7 @@
     (state.settings.cards || []).forEach((d) => {
       if (d.id === c.id || !pocket(d)) return;
       const ids = new Set(cardTx(d).map((t) => t.id)), sh = mine.filter((t) => ids.has(t.id));
-      if (sh.length) res.push({ c: d, n: sh.length, inn: round2(total(sh, 'income')), out: round2(total(sh, 'expense')) });
+      if (sh.length) res.push({ c: d, items: sh, n: sh.length, inn: round2(total(sh, 'income')), out: round2(total(sh, 'expense')) });
     });
     return res;
   }
@@ -342,7 +342,8 @@
     const bal = psx.map((x) => round2(x.inn - x.out));
     const potSum = round2(sumBy(bal, (x) => x));
     const adj = round2((from <= '0000-01-01' ? (Number(state.settings.cashAdj) || 0) : 0) + adjIn(from, to));
-    return { hand, adj, psx, bal, potSum, free: round2(hand + adj - potSum) };
+    const over = from <= '0000-01-01' ? round2(sumBy(bal, (x) => Math.max(-x, 0))) : 0; // กองที่ใช้เกิน หักจากทุนที่เหลือ
+    return { hand, adj, psx, bal, potSum, over, free: round2(hand + adj - potSum - over) };
   }
   const ALL_FROM = '0000-01-01', ALL_TO = '9999-12-31';
 
@@ -444,7 +445,7 @@
       ${kind === 'pot' ? `<div class="cvf">คงเหลือสะสมของกอง <b>${money(potStats()[Number(String(c.src).split('|')[1])].bal)}</b></div>` : ''}
       <div class="pmnav"><button class="icon" data-act="cv-step" data-d="-1" aria-label="เดือนก่อน">${ICON.prev}</button><button class="pmlbl" data-act="cv-pick">${esc(cvLabel(v))} <span class="caret">▾</span></button><button class="icon" data-act="cv-step" data-d="1" aria-label="เดือนถัดไป">${ICON.next}</button></div>
       <div class="cvq"><button class="chip ${v.sel === 'range' ? 'on' : ''}" data-act="cv-range">ตามหน้าสรุป</button><button class="chip ${v.sel === 'all' ? 'on' : ''}" data-act="cv-all">ทั้งหมด</button></div>
-      ${grid}${fl}${cardOverlaps(c).map((o) => `<div class="cdwarn">⚠ ${esc(overlapText(o))}</div>`).join('')}
+      ${grid}${fl}${overlapHtml(c)}
       ${tabs}<div class="cvlist">${list}</div>
       ${it.note || only ? '' : `<div class="cvtot">${show.length} รายการ · รวม <b class="${tab === 'inc' ? 'inc' : 'exp'}">${money(tsum)}</b></div>`}
       <div class="actions"><button class="btn" data-act="card-edit" data-id="${c.id}">แก้ไขการ์ด</button></div>`;
@@ -480,7 +481,7 @@
     const d = draftCard(), box = $('#cdPrev'), warn = $('#cdWarn');
     if (who && !d.useInc && !d.useExp) { box.innerHTML = '<div class="sidehint">ติ๊กอย่างน้อย 1 อย่าง รายรับ หรือ รายจ่าย</div>'; warn.innerHTML = ''; return; }
     box.innerHTML = cardHtml(d.name ? d : Object.assign({}, d, { name: who ? (d.people.join(', ') || 'การ์ดใหม่') : '' }), true);
-    warn.innerHTML = cardOverlaps(d).map((o) => `<div class="cdwarn">⚠ ${esc(overlapText(o))}<br><small>ยอดแต่ละการ์ดนับครบตามปกติ ส่วนทุนที่เหลือรวมหักให้แค่ครั้งเดียว</small></div>`).join('');
+    warn.innerHTML = overlapHtml(d, true);
   }
   function cdAddPerson(n) {
     n = (n || '').trim(); if (!n) return;
@@ -555,14 +556,154 @@
   }
 
 
+
+  /* ================= การ์ดลอยกลาง (ใช้ทุกหน้า) ================= */
+  function srcLabelOf(key) {
+    if (key === 'hand') return 'ในมือ';
+    if (/^[0-2]$/.test(String(key))) return allocCfg().names[Number(key)] || 'กอง';
+    const c = (state.settings.cards || []).find((x) => 'c:' + x.id === key);
+    return c ? c.emoji + ' ' + c.name : 'การ์ดที่ลบแล้ว';
+  }
+  function fcSpec() {
+    const a = state.fcArgs || {}, k = a.k, v = a.v, d = a.d || today();
+    if (k === 'day' || k === 'month') return { title: range(k, d).label, emoji: k === 'day' ? '📅' : '🗓️', base: { mode: k, anchor: d, label: k === 'day' ? 'วันที่เลือก' : 'เดือนที่เลือก' }, pred: () => true };
+    if (k === 'person') return { title: v, emoji: '👤', base: { mode: state.dash.mode, anchor: state.dash.anchor, label: 'ตามหน้าสรุป' }, pred: (t) => t.person === v };
+    if (k === 'src') return { title: 'จ่ายจาก ' + srcLabelOf(v), emoji: '💳', base: a.d ? { mode: 'day', anchor: d, label: 'วันที่เลือก' } : { mode: state.list.mode, anchor: state.list.anchor, label: 'ตามหน้ารายการ' }, pred: (t) => t.type === 'expense' && srcInfo(t).key === v };
+    if (k === 'cat') { const [ty, nm] = String(v).split('|'); return { title: nm, emoji: catInfo(nm, ty).emoji, base: a.d ? { mode: 'day', anchor: d, label: 'วันที่เลือก' } : { mode: 'month', anchor: today(), label: 'เดือนนี้' }, pred: (t) => t.type === ty && t.category === nm }; }
+    if (k === 'pot') { const i = Number(v), u = state.shopUI, nmP = allocCfg().names[i]; return { title: nmP, emoji: '🪙', base: a.d ? { mode: 'month', anchor: d, label: 'เดือนที่เลือก' } : { mode: u.mode, anchor: u.anchor, label: 'ตามหน้าร้าน' }, custom: (r) => potFloat(i, r) }; }
+    if (k === 'paybal') return { title: 'ยอดคงเหลือก่อนจ่าย', emoji: '💳', noNav: true, base: { mode: 'month', anchor: today(), label: '' }, custom: () => payBalFloat() };
+    if (k === 'shopday') { const e = state.shopDays.find((x) => x.date === d); return { title: fmtLong(d), emoji: '🍚', base: { mode: 'day', anchor: d, label: 'วันที่เลือก' }, custom: (r) => shopDayFloat(r, e) }; }
+    return null;
+  }
+  function fcOpen(k, v, d) {
+    state.fcOn = true; state.fcArgs = { k, v, d }; state.fcTab = null;
+    const sp = fcSpec(); if (!sp) return;
+    state.kpiBase = sp.base; state.kpiP = { sel: 'range', a: sp.base.anchor, pick: false, py: 0 };
+    const ex = $('#modal'); if (ex) { ex.dataset.cv = ''; }
+    fcModal();
+  }
+  function fcModal() {
+    const sp = fcSpec(); if (!sp) return closeModal();
+    const r = kpiR(), p = state.kpiP;
+    if (sp.custom) {
+      const cu = sp.custom(r), hd = `<div class="cvhead"><h3 class="cvh">${esc(sp.emoji)} ${esc(sp.title)}</h3><button class="icon" data-act="modal-close" aria-label="ปิด">✕</button></div>`, h2 = `${hd}${cu.top || ''}${sp.noNav ? '' : kpiNav(r)}${cu.body}`, ex2 = $('#modal');
+      if (ex2 && ex2.dataset.cv) ex2.querySelector('.modal').innerHTML = h2; else { openModal(h2); const m = $('#modal'); m.dataset.cv = '1'; m.classList.add('center'); }
+      return;
+    }
+    const mine = (rr) => state.tx.filter((t) => t.date >= rr.from && t.date <= rr.to && sp.pred(t));
+    const list = mine(r), inn = total(list, 'income'), out = total(list, 'expense');
+    let cmp = '';
+    if (!r.all) {
+      const eff = p.sel === 'range' ? kpiBase().mode : p.sel, an = p.sel === 'range' ? kpiBase().anchor : p.a, pr = range(eff, step(eff, an, -1)), pl = mine(pr), pi = total(pl, 'income'), po = total(pl, 'expense');
+      const dl = (now, prev) => { const df = round2(now - prev); if (!df) return 'เท่าเดิม'; const pc = prev ? ` (${df > 0 ? '+' : '−'}${Math.round((Math.abs(df) / prev) * 100)}%)` : ''; return `${df > 0 ? 'มากกว่า' : 'น้อยกว่า'} ${money(Math.abs(df))}${pc}`; };
+      if (out || po || inn || pi) cmp = `<div class="fccmp"><small class="muted">เทียบ ${esc(pr.label)}</small>${out || po ? `<div><span class="exp">จ่าย</span> ${dl(out, po)}</div>` : ''}${inn || pi ? `<div><span class="inc">รับ</span> ${dl(inn, pi)}</div>` : ''}</div>`;
+    }
+    const hasI = list.some((t) => t.type === 'income'), hasE = list.some((t) => t.type === 'expense');
+    const tab = state.fcTab || (hasE ? 'exp' : 'inc'), ty = tab === 'inc' ? 'income' : 'expense', sel = list.filter((t) => t.type === ty);
+    const tabs = hasI && hasE ? `<div class="seg cvtabs"><button class="${tab === 'exp' ? 'on' : ''}" data-act="fc-tab" data-v="exp"><small>รายจ่าย</small><b class="exp">${money(out)}</b></button><button class="${tab === 'inc' ? 'on' : ''}" data-act="fc-tab" data-v="inc"><small>รายรับ</small><b class="inc">${money(inn)}</b></button></div>` : '';
+    let body;
+    if (!sel.length) body = '<div class="sidehint">ไม่มีรายการในช่วงนี้</div>';
+    else if (state.fcView === 'day') {
+      const g = new Map(); sel.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).forEach((t) => { if (!g.has(t.date)) g.set(t.date, []); g.get(t.date).push(t); });
+      body = [...g.entries()].slice(0, 60).map(([dt, l]) => `<div class="fcday"><div class="irow"><b>${fmtRow(dt)}</b><b class="num ${ty === 'income' ? 'inc' : 'exp'}">${money(sumBy(l, (t) => t.amount))}</b></div>${l.map((t) => txRow(t, true)).join('')}</div>`).join('');
+    } else body = kpiGroups(sel, ty, 'fc');
+    const vw = sel.length ? `<div class="cvq"><button class="chip ${state.fcView === 'cat' ? 'on' : ''}" data-act="fc-view" data-v="cat">แยกตามหมวด</button><button class="chip ${state.fcView === 'day' ? 'on' : ''}" data-act="fc-view" data-v="day">เรียงตามวัน</button></div>` : '';
+    const html = `<div class="cvhead"><h3 class="cvh">${esc(sp.emoji)} ${esc(sp.title)}</h3><button class="icon" data-act="modal-close" aria-label="ปิด">✕</button></div>
+      <div class="fc2"><div><small>จ่าย</small><b class="exp">${money(out)}</b></div><div><small>รับ</small><b class="inc">${money(inn)}</b></div><div><small>สุทธิ</small><b class="${inn - out < 0 ? 'exp' : ''}">${money(round2(inn - out))}</b></div></div>
+      ${kpiNav(r)}${cmp}${tab === 'exp' && sel.length ? srcSummary(sel) : ''}${tabs}${vw}<div class="cvlist">${body}</div>
+      <div class="cvtot">${sel.length} รายการ · รวม <b class="${ty === 'income' ? 'inc' : 'exp'}">${money(sumBy(sel, (t) => t.amount))}</b></div>`;
+    const ex = $('#modal');
+    if (ex && ex.dataset.cv) ex.querySelector('.modal').innerHTML = html;
+    else { openModal(html); const m = $('#modal'); m.dataset.cv = '1'; m.classList.add('center'); }
+  }
+  const fmtK = (n) => { n = Number(n) || 0; return Math.abs(n) >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : String(Math.round(n)); };
+  function potFloat(i, r) {
+    const nm = allocCfg().names[i], ev = potEvents().filter((x) => x.p === i);
+    const open = r.all ? 0 : round2(sumBy(ev.filter((x) => x.d < r.from), (x) => x.a)), inRg = ev.filter((x) => x.d >= r.from && x.d <= r.to);
+    const inn = round2(sumBy(inRg.filter((x) => x.a > 0), (x) => x.a)), out = round2(-sumBy(inRg.filter((x) => x.a < 0), (x) => x.a)), bal = round2(open + inn - out);
+    const rows = [];
+    state.shopDays.forEach((e) => { const a = entryAmounts(e)[i] || 0; if (a && e.date >= r.from && e.date <= r.to) rows.push({ d: e.date, l: 'แบ่งจากกำไร' + shopName(), a }); });
+    state.moves.forEach((m) => { if (m.pot === i && m.date >= r.from && m.date <= r.to) rows.push({ d: m.date, l: (m.dir === 'in' ? 'ย้ายเข้า' : 'ย้ายออก') + (m.note ? ' · ' + m.note : ''), a: m.dir === 'in' ? m.amount : -m.amount }); });
+    state.tx.forEach((t) => { if (t.type === 'expense' && t.pot === i && t.date >= r.from && t.date <= r.to) rows.push({ d: t.date, l: 'จ่าย: ' + (t.description || t.category) + (t.person ? ' · ' + t.person : ''), a: -t.amount }); });
+    rows.sort((a, b) => (a.d < b.d ? 1 : -1));
+    const top = `<div class="fc2"><div><small>ยกมา</small><b>${money(open)}</b></div><div><small>เข้า</small><b class="inc">${money(inn)}</b></div><div><small>ออก</small><b class="exp">${money(out)}</b></div></div><div class="cvnet"><small>คงเหลือ ณ สิ้นช่วง</small> <b class="${bal < 0 ? 'exp' : ''}">${money(bal)}</b></div>${bal < 0 ? '<p class="hint">ใช้เกินส่วนที่ได้ → ส่วนที่ติดลบหักจากทุนที่เหลือ</p>' : ''}`;
+    const body = `<div class="cvlist">${rows.length ? rows.map((x) => `<div class="irow"><span>${fmtRow(x.d)} <small class="muted">${esc(x.l)}</small></span><b class="num ${x.a < 0 ? 'exp' : 'inc'}">${x.a > 0 ? '+' : ''}${money(x.a)}</b></div>`).join('') : '<div class="sidehint">ไม่มีรายการในช่วงนี้</div>'}</div><div class="actions"><button class="btn" data-act="move-open" data-i="${i}">+ เงินเข้า/ออก</button></div>`;
+    return { top, body };
+  }
+  function payBalFloat() {
+    const c = capCalc(ALL_FROM, ALL_TO), nm = allocCfg().names;
+    const top = `<div class="cvnet"><small>ทุนที่เหลือ (จ่ายจาก "เงินในมือ" จะลดตัวนี้)</small> <b class="${c.free < 0 ? 'exp' : ''}">${money(c.free)}</b></div>`;
+    const body = `<div class="cvlist"><h4 class="kh">เงินในแต่ละกอง (จ่ายจากกองจะลดยอดกองนั้น)</h4>${nm.map((n, i) => `<div class="irow"><span><i class="sw" style="background:var(--pot${i})"></i> ${esc(n)}</span><b class="num ${c.bal[i] < 0 ? 'exp' : ''}">${money(c.bal[i])}</b></div>`).join('')}
+      <p class="hint">กองที่ติดลบ = ใช้เกินส่วนที่ได้ ส่วนเกินจะหักจากทุนที่เหลือ</p></div>`;
+    return { top, body };
+  }
+  function shopDayFloat(r, e) {
+    const day = r.from === r.to ? r.from : null, list = state.shopDays.filter((x) => x.date >= r.from && x.date <= r.to);
+    const S = sumBy(list, (x) => x.sales), C = sumBy(list, (x) => x.cost), P = sumBy(list, (x) => x.profit), parts = [0, 1, 2].map((i) => sumBy(list, (x) => entryAmounts(x)[i] || 0));
+    const stock = state.tx.filter((t) => t.type === 'expense' && t.category === STOCK && t.date >= r.from && t.date <= r.to);
+    const top = `<div class="fc2"><div><small>ยอดขาย</small><b>${money(S)}</b></div><div><small>ต้นทุน</small><b class="exp">${money(C)}</b></div><div><small>กำไร</small><b class="${P < 0 ? 'exp' : 'inc'}">${money(P)}</b></div></div>`;
+    const body = `<div class="cvlist">${list.length ? `<div class="irow"><span>อัตรากำไร</span><b class="num">${S ? Math.round((P / S) * 1000) / 10 : 0}%</b></div>
+      <h4 class="kh">แบ่งกำไรเข้ากอง</h4>${allocCfg().names.map((n, i) => `<div class="irow"><span>${esc(n)}</span><b class="num">${money(parts[i])}</b></div>`).join('')}` : '<div class="sidehint">ช่วงนี้ยังไม่ได้จดยอด' + esc(shopName()) + '</div>'}
+      <h4 class="kh">${esc(STOCK)} <b class="exp">${money(sumBy(stock, (t) => t.amount))}</b></h4>${stock.length ? stock.sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 60).map((t) => txRow(t, true)).join('') : '<div class="sidehint">ไม่มีรายการซื้อของเข้า' + esc(shopName()) + '</div>'}
+      ${e && e.note ? `<p class="hint">หมายเหตุ: ${esc(e.note)}</p>` : ''}</div>${day ? `<div class="actions"><button class="btn" data-act="shop-edit" data-date="${day}">${e ? 'แก้ไขยอดวันนี้' : '+ จดยอดวันนี้'}</button></div>` : ''}`;
+    return { top, body };
+  }
+  /* รายวันหน้าร้าน: หลายรูปแบบการแสดงผล */
+  const SHOP_DV = [['cal', '📅 ปฏิทิน'], ['table', '📋 ตาราง (แก้/ลบได้)'], ['cards', '🗂️ การ์ดรายวัน'], ['bars', '📊 แท่งกำไร'], ['week', '🗓️ สรุปรายสัปดาห์']];
+  function shopDaysCard(u, r, rD, cur) {
+    const dv = u.dv || 'cal', all = state.shopDays;
+    let ym = u.calYm; if (!ym) { const last = all.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0]; ym = (rD.to < today() ? rD.to : last ? last.date : today()).slice(0, 7); if (r && r.to && r.to < today()) ym = r.to.slice(0, 7); else ym = today().slice(0, 7); }
+    const inMonth = all.filter((e) => e.date.slice(0, 7) === ym), scope = dv === 'cal' ? inMonth : cur;
+    const S = sumBy(scope, (e) => e.sales), C = sumBy(scope, (e) => e.cost), P = sumBy(scope, (e) => e.profit);
+    const head = `<div class="shsum"><div class="shbig"><small>กำไรสุทธิรวม (${scope.length} วัน · ${dv === 'cal' ? ymLabel(ym) : esc(rD.label)})</small><b class="${P < 0 ? 'exp' : 'inc'}">${money(P)}</b></div>
+      <div class="shmini"><div><small>ยอดขายรวม</small><b>${money(S)}</b></div><div><small>ต้นทุนรวม</small><b>${money(C)}</b></div><div><small>อัตรากำไรเฉลี่ย</small><b>${S ? Math.round((P / S) * 1000) / 10 : 0}%</b></div></div></div>
+      <label class="f shsel"><span class="fl">รูปแบบการแสดงผล</span><select data-change="shop-dv">${SHOP_DV.map(([k, n]) => `<option value="${k}" ${dv === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    let body = '';
+    if (dv === 'cal') {
+      const [y, m] = ym.split('-').map(Number), first = new Date(y, m - 1, 1).getDay(), dim = new Date(y, m, 0).getDate(), by = new Map(all.map((e) => [e.date, e]));
+      const sel = u.selDay && u.selDay.slice(0, 7) === ym ? u.selDay : (inMonth.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0] || {}).date || '';
+      let cells = '';
+      for (let i = 0; i < first; i++) cells += '<div class="cal0"></div>';
+      for (let dd = 1; dd <= dim; dd++) {
+        const date = `${ym}-${pad(dd)}`, e = by.get(date), fut = date > today();
+        cells += `<button type="button" class="calc ${e ? 'has' : ''} ${date === sel ? 'sel' : ''} ${date === today() ? 'now' : ''} ${fut ? 'fut' : ''}" data-act="shop-day" data-date="${date}"><span class="cn">${dd}${e ? '<i class="cdot"></i>' : ''}</span>${e ? `<span class="cs">${fmtK(e.sales)}</span><span class="cp ${e.profit < 0 ? 'exp' : 'inc'}">${e.profit >= 0 ? '+' : ''}${fmtK(e.profit)}</span>` : '<span class="cs">–</span>'}</button>`;
+      }
+      const se = by.get(sel);
+      body = `<div class="pmnav"><button class="icon" data-act="shop-cal" data-d="-1" aria-label="เดือนก่อน">${ICON.prev}</button><div class="pmlbl" style="text-align:center">${ymLabel(ym)}</div><button class="icon" data-act="shop-cal" data-d="1" aria-label="เดือนถัดไป">${ICON.next}</button></div>
+        <div class="calg"><div class="calh">${['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'].map((x) => `<span>${x}</span>`).join('')}</div><div class="calb">${cells}</div></div>
+        ${sel ? `<div class="calfoot"><div class="cfl"><span class="chip on">${fmtD(sel)}</span><small class="muted">วัน${WD[fromISO(sel).getDay()]}</small></div>${se ? `<div class="cfv"><span>ยอดขาย <b>${money(se.sales)}</b></span><span>ต้นทุน <b>${money(se.cost)}</b></span><span>กำไร <b class="${se.profit < 0 ? 'exp' : 'inc'}">${money(se.profit)}</b></span></div>` : '<div class="muted">ยังไม่ได้จดยอดวันนี้</div>'}
+          <div class="chips tight"><button class="btn sm" data-act="fc-open" data-k="shopday" data-d="${sel}">ดูรายละเอียดวัน</button><button class="btn sm" data-act="shop-edit" data-date="${sel}">${se ? 'แก้ไข' : '+ จดยอด'}</button></div></div>` : ''}`;
+    } else {
+      body = rgBar('days', r);
+      if (!cur.length) body += `<div class="empty"><div class="big">🍚</div>ยังไม่มียอดในช่วงนี้</div>`;
+      else if (dv === 'table') body += `<div class="tblwrap"><table class="shoptbl"><thead><tr><th>วันที่</th><th>ยอดขาย</th><th>ต้นทุน</th><th>กำไร</th><th></th></tr></thead><tbody>${cur.map((e) => `<tr><td><a class="lnk" data-act="fc-open" data-k="shopday" data-d="${e.date}">${fmtShort(e.date)}</a></td><td>${money(e.sales)}</td><td>${money(e.cost)}</td><td class="${e.profit >= 0 ? 'inc' : 'exp'}">${money(e.profit)}</td><td class="act"><button class="icon" data-act="shop-edit" data-date="${e.date}" aria-label="แก้ไข">${ICON.edit}</button> <button class="icon del" data-act="shop-del" data-id="${e.id}" aria-label="ลบ">${ICON.del}</button></td></tr>`).join('')}</tbody></table></div>`;
+      else if (dv === 'cards') body += cur.map((e) => `<div class="shcard" data-act="fc-open" data-k="shopday" data-d="${e.date}"><div class="shch"><b>${fmtRow(e.date)}</b><b class="${e.profit < 0 ? 'exp' : 'inc'}">${e.profit >= 0 ? '+' : ''}${money(e.profit)}</b></div><div class="shcm"><span>ขาย ${money(e.sales)}</span><span>ทุน ${money(e.cost)}</span><span>${e.sales ? Math.round((e.profit / e.sales) * 100) : 0}%</span></div><div class="bar"><i style="width:${e.sales ? Math.max(0, Math.min(100, (e.profit / e.sales) * 100)) : 0}%;background:var(--income)"></i></div></div>`).join('');
+      else if (dv === 'bars') { const mx = Math.max(1, ...cur.map((e) => Math.abs(e.profit))); body += cur.map((e) => `<div class="drow" data-act="fc-open" data-k="shopday" data-d="${e.date}"><div class="dl">${fmtRow(e.date)}</div><div class="bar" style="grid-column:auto"><i style="width:${(Math.abs(e.profit) / mx) * 100}%;background:var(--${e.profit < 0 ? 'expense' : 'income'})"></i></div><div class="dv"><span class="${e.profit < 0 ? 'exp' : 'inc'}">${money(e.profit)}</span></div></div>`).join(''); }
+      else { const wk = new Map(); cur.forEach((e) => { const dt = fromISO(e.date), st = new Date(dt); st.setDate(dt.getDate() - dt.getDay()); const k = `${st.getFullYear()}-${pad(st.getMonth() + 1)}-${pad(st.getDate())}`; const o = wk.get(k) || { n: 0, s: 0, c: 0, p: 0 }; o.n++; o.s += e.sales; o.c += e.cost; o.p += e.profit; wk.set(k, o); });
+        const mx = Math.max(1, ...[...wk.values()].map((o) => Math.abs(o.p)));
+        body += [...wk.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([k, o]) => `<div class="shcard"><div class="shch"><b>สัปดาห์ ${fmtRow(k)} – ${fmtRow(addDays(k, 6))}</b><b class="${o.p < 0 ? 'exp' : 'inc'}">${money(o.p)}</b></div><div class="shcm"><span>${o.n} วัน</span><span>ขาย ${money(o.s)}</span><span>ทุน ${money(o.c)}</span><span>${o.s ? Math.round((o.p / o.s) * 100) : 0}%</span></div><div class="bar"><i style="width:${(Math.abs(o.p) / mx) * 100}%;background:var(--income)"></i></div></div>`).join(''); }
+    }
+    return `<div class="card c-shop"><h2>รายวัน</h2>${head}${body}</div>`;
+  }
+  /* รายละเอียดการ์ดที่นับซ้ำ */
+  function overlapHtml(c, noEdit) {
+    return cardOverlaps(c).map((o) => {
+      const rows = o.items.slice().sort((a, b) => (a.date < b.date ? 1 : -1)), ppl = (c.people || []).filter((x) => (o.c.people || []).includes(x));
+      return `<details class="cdwarn"><summary>⚠ ${esc(overlapText(o))} <i class="caret">▾</i></summary>
+        <p class="hint">รายการเหล่านี้ตรงเงื่อนไขของทั้ง “${esc(c.name || 'การ์ดนี้')}” และ “${esc(o.c.name)}”${ppl.length ? ' (ชื่อ ' + esc(ppl.join(', ')) + ')' : ''} จึงถูกนับทั้งสองการ์ด · วิธีแก้: เปลี่ยนชื่อคนหรือหมวดในรายการ หรือปรับเงื่อนไขของการ์ดใดการ์ดหนึ่ง (ยอดทุนที่เหลือนับครั้งเดียว ไม่เพี้ยน)</p>
+        ${rows.slice(0, 40).map((t) => `<div class="ovr"><span class="ovd">${fmtShort(t.date)}</span>${txRow(t, true)}${noEdit ? '' : `<button class="icon" data-act="tx-edit" data-id="${t.id}" aria-label="แก้ไขรายการ">${ICON.edit}</button>`}</div>`).join('')}${rows.length > 40 ? `<div class="sidehint">และอีก ${rows.length - 40} รายการ</div>` : ''}</details>`;
+    }).join('');
+  }
   /* ================= ช่องสรุปด้านบน (แตะดู · จัดช่องได้) ================= */
   const KPI_ALL = { inc: 'รายรับ', exp: 'รายจ่าย', net: 'สุทธิ (รับ−จ่าย)', free: 'ทุนที่เหลือรวม', shop: 'กำไร' + shopName() + '', pots: 'เงินในกองรวม', stock: STOCK };
   const kpiIds = () => (Array.isArray(state.settings.kpis) ? state.settings.kpis.filter((x) => KPI_ALL[x]) : ['inc', 'exp', 'free']);
   function kpiR() {
     const p = state.kpiP;
     if (p.sel === 'all') return { from: ALL_FROM, to: ALL_TO, label: 'ทั้งหมดตั้งแต่เริ่มจด', all: true };
-    return p.sel === 'range' ? range(state.dash.mode, state.dash.anchor) : range(p.sel, p.a);
+    return p.sel === 'range' ? range(kpiBase().mode, kpiBase().anchor) : range(p.sel, p.a);
   }
+  const kpiBase = () => state.kpiBase || { mode: state.dash.mode, anchor: state.dash.anchor, label: 'ตามหน้าสรุป' };
+  const kpiRefresh = () => (state.fcOn ? fcModal() : kpiModal());
   function kpiCtx(modal) { const d = state.dash, r = modal ? kpiR() : range(d.mode, d.anchor); return { d, r, all: inRange(state.tx, r.from, r.to), list: personFilter(inRange(state.tx, r.from, r.to), d.person) }; }
   function kpiVal(id, modal) {
     const { r, list } = kpiCtx(modal);
@@ -602,9 +743,9 @@
 
   /* ตัวเลือกช่วงเวลาในหน้าต่างช่องสรุป */
   function kpiNav(r) {
-    const p = state.kpiP, eff = p.sel === 'range' ? state.dash.mode : p.sel, all = p.sel === 'all';
+    const p = state.kpiP, eff = p.sel === 'range' ? kpiBase().mode : p.sel, all = p.sel === 'all';
     const chip = (v, t) => `<button class="chip ${p.sel === v ? 'on' : ''}" data-act="kpi-psel" data-v="${v}">${t}</button>`;
-    const a = p.sel === 'range' ? state.dash.anchor : p.a || today(), py = p.py || Number(a.slice(0, 4));
+    const a = p.sel === 'range' ? kpiBase().anchor : p.a || today(), py = p.py || Number(a.slice(0, 4));
     let pick = '';
     if (p.pick && (eff === 'month' || eff === 'year' || eff === 'day')) {
       if (eff === 'day') pick = `<div class="mgrid"><input type="date" class="kdate" value="${a}" data-change="kpi-date"></div>`;
@@ -612,7 +753,7 @@
       else { const y0 = py - 5; pick = `<div class="mgrid"><div class="mgy"><button class="icon" data-act="kpi-py" data-d="-12" aria-label="ก่อนหน้า">${ICON.prev}</button><b>เลือกปี</b><button class="icon" data-act="kpi-py" data-d="12" aria-label="ถัดไป">${ICON.next}</button></div><div class="mg">${Array.from({ length: 12 }, (_, k) => y0 + k).map((y) => `<button class="${Number(a.slice(0, 4)) === y ? 'on' : ''}" data-act="kpi-pyr" data-v="${y}">${be(y)}</button>`).join('')}</div></div>`; }
     }
     return `${all ? '' : `<div class="pmnav"><button class="icon" data-act="kpi-pstep" data-d="-1" aria-label="ก่อนหน้า">${ICON.prev}</button><button class="pmlbl" data-act="kpi-ppick">${esc(r.label)} ${p.sel === 'range' || eff === 'week' ? '' : '<span class="caret">▾</span>'}</button><button class="icon" data-act="kpi-pstep" data-d="1" aria-label="ถัดไป">${ICON.next}</button></div>`}
-      <div class="cvq">${chip('range', 'ตามหน้าสรุป')}${chip('day', 'วัน')}${chip('month', 'เดือน')}${chip('year', 'ปี')}${chip('all', 'ทั้งหมด')}</div>${pick}`;
+      <div class="cvq">${chip('range', esc(kpiBase().label))}${chip('day', 'วัน')}${chip('month', 'เดือน')}${chip('year', 'ปี')}${chip('all', 'ทั้งหมด')}</div>${pick}`;
   }
   /* ลำดับเหตุการณ์ที่กระทบทุนที่เหลือ (ใช้หาจุดน่าสงสัย) */
   function freeEvents() {
@@ -650,7 +791,6 @@
     const fam = inRange(state.tx, r.from, r.to).filter((t) => !isFam(t));
     const hi = total(fam, 'income'), he = total(fam, 'expense');
     const line = (k, label, val, sign, kids, cls) => `<div class="irow dv ${kids ? 'tap' : ''}" ${kids ? `data-act="kpi-cat" data-k="${k}"` : ''}><span>${sign} ${label}${kids ? ` <i class="caret">${key(k) ? '▴' : '▾'}</i>` : ''}</span><b class="num ${cls || ''}">${money(val)}</b></div>${kids && key(k) ? `<div class="pcat-b">${kids}</div>` : ''}`;
-    const potKids = nm.map((n, i) => `<div class="irow"><span>${esc(n)} <small class="muted">เข้า ${money(c.psx[i].inn)} · ออก ${money(c.psx[i].out)}</small></span><b class="num">${money(c.bal[i])}</b></div>`).join('');
     const log = adjLog().slice().sort((a, b) => (a.date < b.date ? 1 : -1)), legacy = Number(state.settings.cashAdj) || 0;
     const adjIn2 = log.filter((e) => e.date >= r.from && e.date <= r.to);
     const adjKids = adjIn2.length ? adjIn2.map((e) => `<div class="irow"><span>${fmtShort(e.date)}</span><b class="num ${e.diff < 0 ? 'exp' : 'inc'}">${money(e.diff)}</b></div>`).join('') : '';
@@ -667,13 +807,30 @@
       const fm = inRange(state.tx, f, t).filter((x) => !isFam(x)); return { ym, k, o, e: e2, inn: total(fm, 'income'), out: total(fm, 'expense'), adj: cc.adj - (0), pots: cc.potSum }; }).filter((m) => m.inn || m.out || m.adj || m.pots || m.o !== m.e);
     const mHtml = months.length ? months.map((m) => `<div class="irow kmr" data-act="kpi-pmonth" data-v="${m.ym}"><span><b>${MONTHS[m.k]}</b><small class="muted">ต้น ${money(m.o)} · รับ +${money(m.inn)} · จ่าย −${money(m.out)}${m.pots ? ` · กอง ${m.pots > 0 ? '−' : '+'}${money(Math.abs(m.pots))}` : ''}${m.adj ? ` · ปรับ ${m.adj > 0 ? '+' : ''}${money(m.adj)}` : ''}</small></span><b class="num ${m.e < 0 ? 'exp' : ''}">${money(m.e)}</b></div>`).join('') : '<div class="sidehint">ปีนี้ยังไม่มีรายการ</div>';
     const w = kpiWarns(r);
+    const dayB = addDays(r.from, -1), z0 = r.all || r.from <= ALL_FROM;
+    const o0 = z0 ? { bal: [0, 0, 0], over: 0 } : capCalc(ALL_FROM, dayB), e0 = capCalc(ALL_FROM, r.to);
+    const isPS = (t) => t.type === 'expense' && typeof t.pot === 'number' && t.pot >= 0 && t.pot <= 2;
+    const psNF = sumBy(fam.filter(isPS), (t) => t.amount), handExp = round2(he - psNF);
+    const potIn = round2(sumBy(c.psx, (x) => x.inn)), moveOut = round2(sumBy(state.moves.filter((m) => m.dir === 'out' && m.date >= r.from && m.date <= r.to), (m) => m.amount));
+    const dOver = round2(e0.over - o0.over);
+    const calc = round2(openB + hi - handExp - potIn + moveOut + c.adj - dOver), resid = round2(endB - calc);
+    const potKids = nm.map((n, i) => `<div class="irow"><span>${esc(n)} <small class="muted">ยกมา ${money(o0.bal[i])} · เข้า ${money(c.psx[i].inn)} · ออก ${money(c.psx[i].out)}</small>${e0.bal[i] < 0 ? '<small class="exp">ใช้เกินส่วนที่ได้ → หักจากทุนที่เหลือ</small>' : ''}</span><b class="num ${e0.bal[i] < 0 ? 'exp' : ''}">${money(e0.bal[i])}</b></div>`).join('');
+    const overKids = nm.map((n, i) => (e0.bal[i] < 0 ? `<div class="irow"><span>${esc(n)}</span><b class="num exp">${money(e0.bal[i])}</b></div>` : '')).join('');
+    const srcM = new Map();
+    inRange(state.tx, r.from, r.to).filter((t) => t.type === 'expense').forEach((t) => { const x = srcInfo(t), o = srcM.get(x.key) || { label: x.label, amt: 0, n: 0 }; o.amt += t.amount; o.n++; srcM.set(x.key, o); });
+    const srcHtml = srcM.size ? [...srcM.values()].sort((a, b) => b.amt - a.amt).map((o) => `<div class="irow"><span>${esc(o.label)} <small class="muted">${o.n} รายการ</small></span><b class="num">${money(o.amt)}</b></div>`).join('') + '<p class="hint">รายจ่ายที่หักจากกองหรือกระเป๋า ไม่ลดทุนที่เหลือ (เงินส่วนนั้นเป็นของกอง/กระเป๋าอยู่แล้ว) · ถ้าจดที่มาผิด ให้แก้ “จ่ายจาก” ที่รายการนั้น</p>' : '<div class="sidehint">ไม่มีรายจ่ายในช่วงนี้</div>';
     return `<div class="irow dv"><span>ต้นช่วง</span><b class="num">${money(openB)}</b></div>
       ${line('f-i', 'รายรับในมือ', hi, '＋', kpiGroups(fam, 'income', 'f-i2'), 'inc')}
-      ${line('f-e', 'รายจ่ายในมือ', he, '−', kpiGroups(fam, 'expense', 'f-e2'), 'exp')}
+      ${line('f-e', 'รายจ่ายที่จ่ายจากเงินในมือ', handExp, '−', kpiGroups(fam.filter((t) => !isPS(t)), 'expense', 'f-e2'), 'exp')}
+      ${line('f-p', 'เงินที่แบ่ง/ย้ายเข้ากอง', potIn, '−', potKids)}
+      ${moveOut ? line('', 'เงินที่ถอนจากกองกลับเข้ามือ', moveOut, '＋') : ''}
       ${c.adj ? line('f-a', 'ปรับยอดให้ตรงเงินจริง', c.adj, c.adj < 0 ? '−' : '＋', adjKids || '', c.adj < 0 ? 'exp' : 'inc') : ''}
-      ${line('f-p', 'ย้ายเข้ากอง (สุทธิ)', c.potSum, c.potSum < 0 ? '＋' : '−', potKids)}
+      ${dOver ? line('f-o', 'กองที่ใช้เกิน (หักจากทุนที่เหลือ)', Math.abs(dOver), dOver > 0 ? '−' : '＋', overKids, dOver > 0 ? 'exp' : 'inc') : ''}
+      ${Math.abs(resid) > 0.5 ? line('', 'อื่นๆ (ไม่ทราบที่มา)', resid, resid < 0 ? '−' : '＋') : ''}
       <div class="irow dv tot"><span>＝ สิ้นช่วง</span><b class="num ${endB < 0 ? 'exp' : ''}">${money(endB)}</b></div>
+      ${z0 ? '' : `<div class="irow dv"><span class="muted">เปลี่ยนในช่วงนี้ (ไม่รวมยอดยกมา)</span><b class="num ${endB - openB < 0 ? 'exp' : 'inc'}">${endB - openB > 0 ? '+' : ''}${money(round2(endB - openB))}</b></div>`}
       <div class="actions"><button class="btn" data-act="kpi-adjust">ปรับให้ตรงเงินจริง</button></div>
+      ${sec('s-src', 'รายจ่ายแยกตามที่มาของเงิน', '', srcHtml)}
       ${sec('s-adj', 'ส่วนต่างกับเงินจริง', legacy || log.length ? money(totAdj) : '', adjHtml)}
       ${sec('s-mon', 'รายเดือนปี ' + be(y), 'แตะเดือนเพื่อดู', mHtml)}
       ${w.length ? sec('s-warn', '🔎 จุดน่าสงสัย', w.length + ' ข้อ', w.map((x) => `<div class="kwarn"><b>${esc(x.t)}</b><small class="muted">${esc(x.d)}</small></div>`).join('')) : ''}`;
@@ -795,9 +952,9 @@
     const capOpen = !!state.open.capdet;
     return state.tx.length || state.shopDays.length || state.moves.length ? `<div class="card c-cap"><div class="pbar" style="margin-bottom:10px"><h2>ทุนหมุนเวียน</h2></div>
       <div class="kpis mini">
-        <div class="kpi"><span>${isToday ? 'ทุนที่ได้วันนี้' : 'ทุนที่ได้ช่วงนี้'}</span><b>${money(gotCap)}</b><small>${shopR.length ? 'ยอดขาย − กำไร' : 'ยังไม่จดยอด' + shopName() + ''}</small></div>
-        <div class="kpi accent"><span>ทุนที่เหลือรวม</span><b>${money(allc.free)}</b><small>ในมือ ไม่รวมกอง</small></div>
-        <div class="kpi"><span>เงิน 3 กอง</span><b>${money(allc.potSum)}</b><small>เก็บแยกไว้</small></div>
+        <div class="kpi kbtn" data-act="kpi-open" data-v="shop"><span>${isToday ? 'ทุนที่ได้วันนี้' : 'ทุนที่ได้ช่วงนี้'}</span><b>${money(gotCap)}</b><small>${shopR.length ? 'ยอดขาย − กำไร' : 'ยังไม่จดยอด' + shopName() + ''}</small></div>
+        <div class="kpi accent kbtn" data-act="kpi-open" data-v="free"><span>ทุนที่เหลือรวม</span><b>${money(allc.free)}</b><small>ในมือ ไม่รวมกอง</small></div>
+        <div class="kpi kbtn" data-act="kpi-open" data-v="pots"><span>เงิน 3 กอง</span><b>${money(allc.potSum)}</b><small>เก็บแยกไว้</small></div>
       </div>
       ${shopR.length ? `<div class="saleline">🍚 ขาย${esc(shopName())} ${money(sSales)} = ทุน ${money(gotCap)} + กำไร ${money(sProfit)}</div>` : ''}
       <button class="linkbtn" data-act="acc" data-v="capdet">${capOpen ? 'ซ่อนวิธีคิด ▴' : 'ดูวิธีคิด / ปรับให้ตรงเงินจริง ▾'}</button>
@@ -866,7 +1023,7 @@
             return `<div class="pcat ${co ? 'open' : ''}"><div class="irow pcat-h" data-act="person-cat" data-k="${esc(key)}"><span>${esc(catInfo(cn, ty).emoji)} ${esc(cn)}</span><b class="num ${isI ? 'inc' : ''}">${money(c.amt)}${ICON.chev}</b></div>
               ${co ? `<div class="pcat-b">${items.slice(0, 30).map(([k, it]) => `<div class="irow"><span>${esc(k)}${it.n > 1 ? ` <small class="muted">×${it.n}</small>` : ''}</span><b class="num">${money(it.amt)}</b></div>`).join('')}</div>` : ''}</div>`;
           }).join('') : `<div class="sidehint">${isI ? 'ไม่มีรายรับ' : 'ไม่มีรายจ่าย'}</div>`}</div>` : '';
-      return `<div class="prs ${open ? 'open' : ''}"><div class="prs-h" data-act="person-toggle" data-v="${esc(name)}">
+      return `<div class="prs ${open ? 'open' : ''}"><div class="prs-h" data-act="fc-open" data-k="person" data-v="${esc(name)}">
           <div class="prs-top"><span class="prs-n">👤 ${esc(name)}</span>${ICON.chev}</div>
           <div class="prs-two"><div><small>จ่าย</small><b class="exp">${money(o.exp)}</b><div class="bar"><i style="width:${(o.exp / pmax) * 100}%;background:var(--expense)"></i></div></div>
             <div><small>รับ</small><b class="inc">${money(o.inc)}</b><div class="bar"><i style="width:${(o.inc / pmax) * 100}%;background:var(--income)"></i></div></div></div></div>
@@ -887,7 +1044,7 @@
       const mx = Math.max(1, ...exp0);
       daily = bks.map((b, i) => {
         const e = exp0[i], c = inc0[i], isT = now >= b.from && now <= b.to;
-        return `<div class="drow ${isT ? 'today' : ''}" data-act="drill" data-date="${b.from}" data-m="${d.mode === 'year' ? 'month' : 'day'}">
+        return `<div class="drow ${isT ? 'today' : ''}" data-act="fc-open" data-k="${d.mode === 'year' ? 'month' : 'day'}" data-d="${b.from}">
           <div class="dl">${d.mode === 'year' ? b.full.split(' ')[0] : fmtRow(b.from)}</div>
           <div class="bar" style="grid-column:auto"><i style="width:${Math.min(100, (e / mx) * 100)}%;background:var(--expense)"></i></div>
           <div class="dv"><span class="exp">${e ? '-' + money(e) : '–'}</span>${c ? `<br><span class="inc">+${money(c)}</span>` : ''}</div></div>`;
@@ -943,17 +1100,36 @@
     if (m === 'auto') { const p = (r.person || '').trim(), i = p ? allocCfg().names.indexOf(p) : -1; return i >= 0 ? i : null; }
     return parsePot(m);
   }
+  function addStrip(date) {
+    const l = state.tx.filter((t) => t.date === date), e = total(l, 'expense'), i = total(l, 'income');
+    return `<button type="button" class="addstrip" data-act="fc-open" data-k="day" data-d="${date}"><span>📅 ${fmtRow(date)} · จดแล้ว ${l.length} รายการ</span><span>${e ? `<b class="exp">-${money(e)}</b>` : ''}${i ? ` <b class="inc">+${money(i)}</b>` : ''} ›</span></button>`;
+  }
+  function potWarn(r) {
+    const pn = (x) => (x.type === 'expense' && /^[0-2]$/.test(String(x.pot)) ? Number(x.pot) : -1), pi = pn(r);
+    if (pi < 0) return '';
+    const bal = capCalc(ALL_FROM, ALL_TO).bal[pi], use = sumBy(state.add.rows.filter((x) => pn(x) === pi), (x) => Number(x.amount) || 0);
+    return bal - use < 0 ? `<div class="cdwarn potw">⚠ ${esc(allocCfg().names[pi])} มี ${money(bal)} · จ่าย ${money(use)} จะติดลบ ${money(bal - use)} (ส่วนที่ติดลบหักจากทุนที่เหลือ)</div>` : '';
+  }
+  function refreshWarns() {
+    document.querySelectorAll('.prow').forEach((el) => {
+      const r = state.add.rows[Number(el.dataset.i)]; if (!r) return;
+      const old = el.querySelector('.potw'); if (old) old.remove();
+      const h = potWarn(r), w = el.querySelector('.paywrap');
+      if (h && w) w.insertAdjacentHTML('afterend', h);
+    });
+  }
   function viewAdd(v) {
     const a = state.add;
     v.innerHTML = `
       <div class="card addcard c-add">
+        ${addStrip(a.date)}
         <div class="addrow">
           <div class="f"><span class="fl">วันที่</span>${dateField('addDate', a.date, 'data-input="add-date"')}</div>
           <div class="f"><span class="fl">ชื่อผู้ใช้</span>${personField('addPerson', a.person, 'data-input="add-person"')}</div>
         </div>
         <datalist id="peopleDL">${knownPeople().map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
         ${knownPeople().length ? `<div class="chips tight">${knownPeople().map((p) => `<button class="chip ${a.person === p ? 'on' : ''}" data-act="add-chip" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div>` : ''}
-        ${DB.hasPot ? `<div class="paysrc"><div class="qline"><span class="fl">จ่ายจาก</span><button class="qbtn ${a.payHelp ? 'on' : ''}" data-act="pay-help" aria-label="อธิบาย">?</button></div>
+        ${DB.hasPot ? `<div class="paysrc"><div class="qline"><span class="fl">จ่ายจาก</span><button class="qbtn ${a.payHelp ? 'on' : ''}" data-act="pay-help" aria-label="อธิบาย">?</button><button class="linkbtn" data-act="fc-open" data-k="paybal">ดูยอดคงเหลือก่อนจ่าย</button></div>
           ${a.payHelp ? '<div class="helpbox">• ใช้กับรายจ่ายทั้งชุดที่พิมพ์ (เปลี่ยนรายบรรทัดได้ที่แต่ละรายการ)<br>• <b>หักอัตโนมัติ</b>: ถ้าชื่อคนตรงกับชื่อกอง เช่น เกด จะหักจากกองนั้น ถ้าไม่ตรงจะหักจากเงินในมือ<br>• หรือเลือกกอง / กระเป๋าเดียวให้ทั้งชุดเลย</div>' : ''}
           <select data-change="add-potmode">${opt('auto', 'หักอัตโนมัติ', a.potMode === 'auto')}${opt('hand', 'เงินในมือ', a.potMode === 'hand')}${allocCfg().names.map((n, i) => opt(i, 'กอง: ' + n, String(a.potMode) === String(i))).join('')}${payCards().map((c) => opt('c:' + c.id, c.emoji + ' ' + c.name, a.potMode === 'c:' + c.id)).join('')}</select></div>` : (DB.live ? '<p class="hint">ยังเลือก “จ่ายจากกอง” ไม่ได้ ให้รันไฟล์ update-pot.sql ใน Supabase หนึ่งครั้ง</p>' : '')}
         <textarea id="addText" data-input="add-text" placeholder="พิมพ์หรือวางรายการที่นี่">${esc(a.text)}</textarea>
@@ -974,7 +1150,8 @@
       <input class="money-in" inputmode="decimal" value="${r.amount}" data-input="row" data-i="${i}" data-f="amount">
       <div class="two"><select data-change="row" data-i="${i}" data-f="category">${opts}</select>
         ${personField('rowP' + i, r.person, `data-input="row" data-i="${i}" data-f="person"`)}</div>
-      ${r.type === 'expense' && DB.hasPot ? `<label class="paywrap"><span>จ่ายจาก</span><select data-change="row" data-i="${i}" data-f="pot">${potOpts(r.pot)}</select></label>` : ''}
+      ${r.type === 'expense' && DB.hasPot ? `<label class="paywrap"><span>จ่ายจาก</span><select data-change="row" data-i="${i}" data-f="pot">${potOpts(r.pot)}</select></label>${potWarn(r)}` : ''}
+      <button type="button" class="linkbtn" data-act="fc-open" data-k="cat" data-v="${r.type}|${esc(r.category)}">ดูรายการล่าสุดของหมวด ${esc(r.category)}</button>
     </div>`;
   }
   function sumLine() {
@@ -1018,7 +1195,7 @@
     const inc = total(cur, 'income'), exp = total(cur, 'expense');
     const head = `<div class="sumline"><span>${cur.length} รายการ</span><span><span class="exp">จ่าย ${money(exp)}</span> · <span class="inc">รับ ${money(inc)}</span></span></div>`;
 
-    if (l.mode === 'day') return head + `<div class="card c-list">${srcSummary(cur)}${cur.map((t) => txRow(t)).join('')}</div>`;
+    if (l.mode === 'day') return head + `<div class="card c-list">${srcSummary(cur, l.anchor)}${cur.map((t) => txRow(t)).join('')}</div>`;
 
     if (l.mode === 'year') {
       const m = new Map();
@@ -1034,9 +1211,9 @@
     cur.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).forEach((t) => { if (!groups.has(t.date)) groups.set(t.date, []); groups.get(t.date).push(t); });
     return head + `<div class="card c-list">${[...groups.entries()].map(([date, list]) => {
       const di = total(list, 'income'), de = total(list, 'expense'), open = auto || l.open.has(date);
-      return `<div class="dgrp ${open ? 'open' : ''}"><div class="dhead" data-act="list-toggle" data-date="${date}"><div class="dn"><b>${fmtRow(date)}</b><small class="muted">${list.length} รายการ</small></div>
-        <div class="mv"><span class="exp">${de ? '-' + money(de) : '–'}</span><span class="inc">${di ? '+' + money(di) : ''}</span></div>${ICON.chev}</div>
-        ${open ? `<div class="dbody">${srcSummary(list)}${list.map((t) => txRow(t)).join('')}</div>` : ''}</div>`;
+      return `<div class="dgrp ${open ? 'open' : ''}"><div class="dhead" data-act="fc-open" data-k="day" data-d="${date}"><div class="dn"><b>${fmtRow(date)}</b><small class="muted">${list.length} รายการ · แตะดูสรุป</small></div>
+        <div class="mv"><span class="exp">${de ? '-' + money(de) : '–'}</span><span class="inc">${di ? '+' + money(di) : ''}</span></div><button class="chevbtn" data-act="list-toggle" data-date="${date}" aria-label="เปิด/ปิดรายการ">${ICON.chev}</button></div>
+        ${open ? `<div class="dbody">${srcSummary(list, date)}${list.map((t) => txRow(t)).join('')}</div>` : ''}</div>`;
     }).join('')}</div>`;
   }
   function viewList(v) {
@@ -1388,11 +1565,11 @@
 
       ${periodBar('shop', u)}
       <div class="card c-pot"><h2>การแบ่งกำไรช่วงนี้<button class="icon tiny nm-edit" data-act="names-open" aria-label="แก้ชื่อกอง">${ICON.edit}</button></h2>${rgBar('split', r)}
-        <div class="split">${[0, 1, 2].map((i) => `<div class="srow"><div>${esc(cfg.names[i])}</div><b>${money(parts[i])}</b></div>`).join('')}</div></div>
+        <div class="split">${[0, 1, 2].map((i) => `<div class="srow kbtn" data-act="fc-open" data-k="pot" data-v="${i}"><div>${esc(cfg.names[i])}</div><b>${money(parts[i])}</b></div>`).join('')}</div></div>
       <div class="card c-shop"><h2>ยอดขาย ต้นทุน กำไร</h2><p class="lead">${u.mode === 'day' ? '7 วันล่าสุด' : u.mode === 'year' ? 'รายเดือน' : 'รายวัน'}</p>
         <div class="chips" style="margin-bottom:10px">${active.map((s) => `<button class="chip ${u.series[s.key] ? 'on' : ''}" data-act="shop-ser" data-v="${s.key}">${s.name}</button>`).join('')}</div>
         ${chart1}</div>
-      <div class="card c-shop"><h2>รายวัน</h2>${rgBar('days', r)}${cur.length ? `<div class="tblwrap"><table class="shoptbl"><thead><tr><th>วันที่</th><th>ยอดขาย</th><th>ต้นทุน</th><th>กำไร</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty"><div class="big">🍚</div>ยังไม่มียอดในช่วงนี้</div>'}${cur.length ? `<div class="cvtot">${cur.length} วัน · ขาย ${money(sumBy(cur, (e) => e.sales))} · กำไร <b>${money(sumBy(cur, (e) => e.profit))}</b></div>` : ''}</div>`;
+      ${shopDaysCard(u, r, rD, cur)}`;
   }
   async function saveShop(btn) {
     const f = state.shopUI.form;
@@ -1505,7 +1682,7 @@
     return list.map(({ c, i }) => {
       const open = state.catOpen === c.name, fb = c.name === P.FALLBACK[c.type];
       return `<div class="crow ${open ? 'open' : ''}"><div class="crow-h" data-act="cat-open" data-v="${esc(c.name)}"><span class="ico sm" style="background:${c.color}26">${esc(c.emoji)}</span><span class="cn">${esc(c.name)}</span><small class="muted">${(c.keywords || []).length} คำ</small>${ICON.chev}</div>
-        ${open ? `<div class="crow-b"><div class="fields three"><label class="f">ชื่อหมวด<input value="${esc(c.name)}" data-change="cat-edit" data-i="${i}" data-f="name" ${fb ? 'disabled' : ''}></label><label class="f">ไอคอน<input value="${esc(c.emoji)}" maxlength="4" data-change="cat-edit" data-i="${i}" data-f="emoji"></label><label class="f">สี<input type="color" value="${esc(c.color)}" data-change="cat-edit" data-i="${i}" data-f="color"></label></div><label class="f">คำสำคัญ (คั่นด้วย ,)<input value="${esc((c.keywords || []).join(', '))}" data-change="cat-kw" data-i="${i}"></label>${fb ? '' : `<button class="btn sm danger" data-act="cat-del" data-i="${i}">ลบหมวดนี้</button>`}</div>` : ''}</div>`;
+        ${open ? `<div class="crow-b"><button class="btn sm" data-act="fc-open" data-k="cat" data-v="${type}|${esc(c.name)}" style="margin-bottom:10px">📊 ดูรายการในหมวดนี้</button><div class="fields three"><label class="f">ชื่อหมวด<input value="${esc(c.name)}" data-change="cat-edit" data-i="${i}" data-f="name" ${fb ? 'disabled' : ''}></label><label class="f">ไอคอน<input value="${esc(c.emoji)}" maxlength="4" data-change="cat-edit" data-i="${i}" data-f="emoji"></label><label class="f">สี<input type="color" value="${esc(c.color)}" data-change="cat-edit" data-i="${i}" data-f="color"></label></div><label class="f">คำสำคัญ (คั่นด้วย ,)<input value="${esc((c.keywords || []).join(', '))}" data-change="cat-kw" data-i="${i}"></label>${fb ? '' : `<button class="btn sm danger" data-act="cat-del" data-i="${i}">ลบหมวดนี้</button>`}</div>` : ''}</div>`;
     }).join('') + `<details class="addcat"><summary class="btn sm">+ เพิ่มหมวด${type === 'income' ? 'รายรับ' : 'รายจ่าย'}</summary>
       <div class="fields three" style="margin-top:12px"><label class="f">ชื่อหมวด<input id="ncName-${type}"></label><label class="f">ไอคอน<input id="ncEmoji-${type}" value="📌"></label><label class="f">สี<input type="color" id="ncColor-${type}" value="${type === 'income' ? '#3fae8a' : '#e0708a'}"></label></div>
       <div class="fields one"><label class="f">คำสำคัญ (คั่นด้วย ,)<input id="ncKw-${type}" placeholder="เช่น ค่าน้ำมัน, เติมน้ำมัน"></label></div>
@@ -1517,7 +1694,7 @@
     const themeBody = `<div class="chips">${T.groups.map((g) => `<button class="chip ${g.id === grp ? 'on' : ''}" data-act="theme-group" data-v="${g.id}">${esc(g.name)}</button>`).join('')}</div>
       <div class="theme-grid">${T.byGroup(grp).map((t) => `<button class="tbtn ${t.id === cur.id ? 'on' : ''}" data-act="theme-pick" data-v="${t.id}">
         <div class="tprev" style="background:${t.vars.bg}"><i style="height:60%;background:${t.vars.accent}"></i><i style="height:38%;background:${t.vars.surface};border:1px solid ${t.vars.border}"></i><b style="background:${t.vars.income}"></b></div><span>${esc(t.name)}</span></button>`).join('')}</div>`;
-    const peopleBody = `<div class="chips" style="margin-bottom:12px">${(state.settings.people || []).map((p, i) => `<span class="chip">${esc(p)} <span class="x" data-act="person-del" data-i="${i}" role="button" aria-label="ลบ">✕</span></span>`).join('') || '<span class="muted">ยังไม่มีชื่อ</span>'}</div>
+    const peopleBody = `<div class="chips" style="margin-bottom:12px">${(state.settings.people || []).map((p, i) => `<span class="chip"><span data-act="fc-open" data-k="person" data-v="${esc(p)}">${esc(p)} 📊</span> <span class="x" data-act="person-del" data-i="${i}" role="button" aria-label="ลบ">✕</span></span>`).join('') || '<span class="muted">ยังไม่มีชื่อ</span>'}</div>
       <div class="filters"><input id="newPerson" placeholder="เพิ่มชื่อ เช่น เกด"><button class="btn primary" style="flex:0 0 auto" data-act="person-add">เพิ่ม</button></div>`;
     const dataBody = `<p class="lead">${DB.live ? 'ข้อมูลเก็บที่ Supabase ทุกเครื่องในบ้านเห็นชุดเดียวกัน' : 'ตอนนี้เป็น <b>โหมดทดลอง</b> ข้อมูลอยู่ในเบราว์เซอร์เครื่องนี้เท่านั้น ใส่ค่า Supabase ใน <code>js/config.js</code> เพื่อใช้ร่วมกันทั้งบ้าน'}</p>
       <div class="chips"><button class="btn sm" data-act="export" data-v="tx">รายรับรายจ่าย (CSV)</button><button class="btn sm" data-act="export" data-v="shop">ยอด${esc(shopName())} (CSV)</button></div>
@@ -1655,7 +1832,9 @@
       case 'pm-now': state.potMonth = ''; render(true); break;
       case 'pm-all': state.potAll = !state.potAll; render(true); break;
       case 'pm-row': state.potMonthOpen = state.potMonthOpen === v ? '' : v; render(true); break;
-      case 'pot-open': state.potOpen = state.potOpen === i ? -1 : i; render(true); break;
+      case 'pot-open': fcOpen('pot', String(i), (state.potMonth || today().slice(0, 7)) + '-01'); break;
+      case 'shop-day': state.shopUI.selDay = el.dataset.date; render(true); break;
+      case 'shop-cal': { const u = state.shopUI, [y, m] = (u.calYm || today().slice(0, 7)).split('-').map(Number), n = new Date(y, m - 1 + Number(el.dataset.d), 1); u.calYm = `${n.getFullYear()}-${pad(n.getMonth() + 1)}`; u.selDay = ''; render(true); break; }
       case 'move-open': openMove(i >= 0 ? i : 0); break;
       case 'move-save': saveMove(); break;
       case 'move-edit': { const m = state.moves.find((x) => x.id === el.dataset.id); if (m) openMove(m.pot, m); break; }
@@ -1704,16 +1883,19 @@
         if (confirm('คืนหมวดหมู่และคำสำคัญเป็นค่าเริ่มต้น ?')) { state.settings.categories = JSON.parse(JSON.stringify(P.DEFAULT_CATEGORIES)); saveSetting('categories'); render(true); }
         break;
       case 'export': exportCsv(v); break;
-      case 'kpi-open': state.kpiView = v; state.kpiP = { sel: 'range', a: state.dash.anchor || today(), pick: false, py: 0 }; kpiModal(); break;
-      case 'kpi-psel': { const p = state.kpiP; if (p.sel === 'range') p.a = state.dash.anchor; else if (p.sel === 'all') p.a = today(); p.sel = v; p.pick = false; p.py = 0; kpiModal(); break; }
-      case 'kpi-pstep': { const p = state.kpiP; if (p.sel === 'all') break; if (p.sel === 'range') { p.sel = state.dash.mode; p.a = state.dash.anchor; } p.a = step(p.sel, p.a, Number(el.dataset.d)); p.py = 0; kpiModal(); break; }
-      case 'kpi-ppick': { const p = state.kpiP; if (p.sel === 'range' || p.sel === 'week') break; p.pick = !p.pick; p.py = Number((p.a || today()).slice(0, 4)); kpiModal(); break; }
-      case 'kpi-py': { const p = state.kpiP; p.py = (p.py || Number(p.a.slice(0, 4))) + Number(el.dataset.d); kpiModal(); break; }
-      case 'kpi-pm': { const p = state.kpiP; p.a = v + '-15'; p.pick = false; kpiModal(); break; }
-      case 'kpi-pyr': { const p = state.kpiP; p.a = v + '-06-15'; p.pick = false; kpiModal(); break; }
-      case 'kpi-pmonth': { const p = state.kpiP; p.sel = 'month'; p.a = v + '-15'; p.pick = false; p.py = 0; kpiModal(); break; }
+      case 'kpi-open': state.kpiView = v; state.fcOn = false; state.kpiBase = null; state.kpiP = { sel: 'range', a: state.dash.anchor || today(), pick: false, py: 0 }; kpiModal(); break;
+      case 'fc-open': fcOpen(el.dataset.k, el.dataset.v, el.dataset.d); break;
+      case 'fc-tab': state.fcTab = v; fcModal(); break;
+      case 'fc-view': state.fcView = v; fcModal(); break;
+      case 'kpi-psel': { const p = state.kpiP; if (p.sel === 'range') p.a = kpiBase().anchor; else if (p.sel === 'all') p.a = today(); p.sel = v; p.pick = false; p.py = 0; kpiRefresh(); break; }
+      case 'kpi-pstep': { const p = state.kpiP; if (p.sel === 'all') break; if (p.sel === 'range') { p.sel = kpiBase().mode; p.a = kpiBase().anchor; } p.a = step(p.sel, p.a, Number(el.dataset.d)); p.py = 0; kpiRefresh(); break; }
+      case 'kpi-ppick': { const p = state.kpiP; if (p.sel === 'range' || p.sel === 'week') break; p.pick = !p.pick; p.py = Number((p.a || today()).slice(0, 4)); kpiRefresh(); break; }
+      case 'kpi-py': { const p = state.kpiP; p.py = (p.py || Number(p.a.slice(0, 4))) + Number(el.dataset.d); kpiRefresh(); break; }
+      case 'kpi-pm': { const p = state.kpiP; p.a = v + '-15'; p.pick = false; kpiRefresh(); break; }
+      case 'kpi-pyr': { const p = state.kpiP; p.a = v + '-06-15'; p.pick = false; kpiRefresh(); break; }
+      case 'kpi-pmonth': { const p = state.kpiP; p.sel = 'month'; p.a = v + '-15'; p.pick = false; p.py = 0; kpiRefresh(); break; }
       case 'adj-del': { if (!confirm('ลบรายการปรับยอดนี้?')) break; if (el.dataset.id) { state.settings.adjLog = adjLog().filter((e) => e.id !== el.dataset.id); saveSetting('adjLog'); } else { state.settings.cashAdj = 0; saveSetting('cashAdj'); } render(true); kpiModal(); break; }
-      case 'kpi-cat': if (state.kpiOpen.has(el.dataset.k)) state.kpiOpen.delete(el.dataset.k); else state.kpiOpen.add(el.dataset.k); kpiModal(); break;
+      case 'kpi-cat': if (state.kpiOpen.has(el.dataset.k)) state.kpiOpen.delete(el.dataset.k); else state.kpiOpen.add(el.dataset.k); kpiRefresh(); break;
       case 'kpi-adjust': closeModal(); openAdjust(); break;
       case 'kpi-edit': state.kpiEdit = !state.kpiEdit; state.kpiAdd = false; render(true); break;
       case 'kpi-addtoggle': state.kpiAdd = !state.kpiAdd; render(true); break;
@@ -1775,7 +1957,7 @@
     else if (kind === 'row') {
       const r = state.add.rows[Number(el.dataset.i)], f = el.dataset.f;
       if (!r) return;
-      if (f === 'amount') { r.amount = num(el.value); const s = $('#sumline'); if (s) s.innerHTML = sumLine(); }
+      if (f === 'amount') { r.amount = num(el.value); const s = $('#sumline'); if (s) s.innerHTML = sumLine(); refreshWarns(); }
       else {
         r[f] = el.value;
         if (f === 'person' && state.add.potMode === 'auto') {
@@ -1802,7 +1984,8 @@
     const el = e.target, kind = el.dataset.change;
     if (el.id === 'restoreFile') { if (el.files[0]) restoreFile(el.files[0]); el.value = ''; return; }
     if (!kind) return;
-    if (kind === 'kpi-date') { if (el.value) { state.kpiP.a = el.value; state.kpiP.pick = false; kpiModal(); } return; }
+    if (kind === 'shop-dv') { state.shopUI.dv = el.value; render(true); return; }
+    if (kind === 'kpi-date') { if (el.value) { state.kpiP.a = el.value; state.kpiP.pick = false; kpiRefresh(); } return; }
     if (kind === 'dz-tick') { state.dz[el.dataset.k] = el.checked; return; }
     if (kind === 'dash-person') { state.dash.person = el.value; state.sel = {}; render(true); }
     else if (kind === 'pm-sel') { state.potMonth = ymFromSel(el); render(true); }
@@ -1810,7 +1993,7 @@
     else if (kind === 'list-cat') { state.list.cat = el.value; render(true); }
     else if (kind === 'list-src') { state.list.src = el.value; render(true); }
     else if (kind === 'add-potmode') { state.add.potMode = el.value; reparse(); renderPreview(); }
-    else if (kind === 'row') { const r = state.add.rows[Number(el.dataset.i)]; if (r) { if (el.dataset.f === 'pot') r.pot = parsePot(el.value); else r[el.dataset.f] = el.value; if (el.dataset.f === 'category') { const pr = el.closest('.prow'); if (pr) pr.style.setProperty('--rc', catInfo(el.value, r.type).color); } } }
+    else if (kind === 'row') { const r = state.add.rows[Number(el.dataset.i)]; if (r) { if (el.dataset.f === 'pot') { r.pot = parsePot(el.value); refreshWarns(); } else r[el.dataset.f] = el.value; if (el.dataset.f === 'category') { const pr = el.closest('.prow'); if (pr) pr.style.setProperty('--rc', catInfo(el.value, r.type).color); } } }
     else if (kind === 'name-set') { const k = el.dataset.k; state.settings[k] = el.value.trim(); saveSetting(k); applyNames(); render(true); toast('บันทึกชื่อแล้ว ✓'); }
     else if (kind === 'greeting') { state.settings.greeting = el.value.trim(); saveSetting('greeting'); renderTabs(); toast('บันทึกข้อความแล้ว ✓'); }
     else if (kind === 'rg-date') { const o = state.shopUI.rg[el.dataset.s]; o[el.dataset.f] = el.value; render(true); }
