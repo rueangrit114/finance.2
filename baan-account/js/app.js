@@ -1046,9 +1046,9 @@
     const prs = [...pm.entries()].sort((a, b) => (rank(a[0]) - rank(b[0])) || (b[1].exp - a[1].exp) || (b[1].inc - a[1].inc));
     const pmax = Math.max(1, ...prs.map((x) => Math.max(x[1].exp, x[1].inc)));
     const personHtml = prs.map(([key, o]) => `<div class="prs"><div class="prs-h" data-act="fc-open" data-k="person" data-v="${esc(key)}">
-          <div class="prs-top"><span class="prs-n">${key === '__shop' ? '' : key === '__none' ? '❓ ' : '👤 '}${esc(personLabel(key))}${key === '__none' ? ' <small class="muted">· แตะเพื่อใส่ชื่อ</small>' : ''}</span>${ICON.chev}</div>
-          <div class="prs-two"><div><small>จ่าย</small><b class="exp">${money(o.exp)}</b><div class="bar"><i style="width:${(o.exp / pmax) * 100}%;background:var(--expense)"></i></div></div>
-            <div><small>รับ</small><b class="inc">${money(o.inc)}</b><div class="bar"><i style="width:${(o.inc / pmax) * 100}%;background:var(--income)"></i></div></div></div></div></div>`).join('');
+          <div class="prs-l"><div class="prs-n">${key === '__shop' ? '' : key === '__none' ? '❓ ' : '👤 '}${esc(personLabel(key))}${key === '__none' ? ' <small class="muted">· แตะเพื่อใส่ชื่อ</small>' : ''}</div>
+            <div class="pl"><small>จ่าย</small><b class="exp">${money(o.exp)}</b><div class="bar"><i style="width:${(o.exp / pmax) * 100}%;background:var(--expense)"></i></div></div>
+            <div class="pl"><small>รับ</small><b class="inc">${money(o.inc)}</b><div class="bar"><i style="width:${(o.inc / pmax) * 100}%;background:var(--income)"></i></div></div></div>${ICON.chev}</div></div>`).join('');
 
     const chart = chartBlock('dash', 'bars', {
       labels: bks.map((b) => b.label), minGroupW: d.mode === 'month' ? 28 : 38,

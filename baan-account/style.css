@@ -665,3 +665,18 @@ details.cdwarn summary::-webkit-details-marker { display: none; }
 .pitem .pmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .pitem .pmain b { font-weight: 500; overflow-wrap: anywhere; }
 .pitem .pmain small { font-size: 12px; }
+
+/* ใครใช้ใครได้: แถวแบบการ์ด (รอบ 22) */
+.c-person .prs { border: 1px solid var(--border); background: var(--surface); border-radius: 16px; padding: 10px 12px; margin-top: 10px; }
+.c-person .prs + .prs { border-top: 1px solid var(--border); }
+.c-person .prs-h { display: flex; align-items: center; gap: 8px; }
+.c-person .prs-l { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.c-person .prs-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl { display: grid; grid-template-columns: 30px 78px 1fr; align-items: center; gap: 6px; }
+.pl small { color: var(--muted); font-size: 12.5px; }
+.pl b { font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pl .bar { margin: 0; height: 8px; border-radius: 99px; }
+.pl .bar i { border-radius: 99px; }
+.c-person .prs-h > .chev, .c-person .prs-h > svg { flex: none; color: var(--muted); }
+.pl .bar { grid-column: auto !important; width: 100%; align-self: center; }
+.c-person .prs-h > svg, .c-person .prs-h > .chev { transform: rotate(-90deg); }
