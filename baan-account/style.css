@@ -648,3 +648,20 @@ details.cdwarn summary::-webkit-details-marker { display: none; }
 
 .addstrip { width: 100%; display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; margin-bottom: 10px; border: 1px dashed var(--border); border-radius: var(--r); background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
 .prow .linkbtn { margin-top: 6px; }
+
+/* รอบ 22 */
+.nmw { background: var(--surface2); color: var(--muted); font-size: 12.5px; }
+.cdwarn.note { background: var(--surface2); color: var(--muted); }
+.cdwarn.note .hint { color: var(--muted); }
+.cdwarn.real { background: #fff4d6; color: #7a5200; }
+.cdgive { margin: 6px 0; font-size: 13px; }
+.cdgive summary { cursor: pointer; color: var(--muted); list-style: none; }
+.cdgive summary::-webkit-details-marker { display: none; }
+.cvtabs b.inc, .cvtabs b.exp { display: block; }
+.prow-ph { }
+.actions .btn.ghost-del { margin-right: auto; }
+.pitem { align-items: flex-start; gap: 10px; }
+.pitem .pdt { flex: none; min-width: 64px; font-size: 12.5px; color: var(--muted); padding-top: 2px; }
+.pitem .pmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pitem .pmain b { font-weight: 500; overflow-wrap: anywhere; }
+.pitem .pmain small { font-size: 12px; }

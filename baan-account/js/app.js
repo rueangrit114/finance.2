@@ -13,7 +13,11 @@
   const MODE_TH = { day: 'วัน', week: 'สัปดาห์', month: 'เดือน', year: 'ปี' };
   const DEF_ALLOC = { names: ['เงินเก็บครอบครัว', 'ทุนสำรองธุรกิจ', 'เกด'], pcts: [50, 15] };
   const shopName = () => (state.settings.shopName || '').trim() || 'ร้านข้าว';
-  const shopFormTitle = () => (state.settings.shopForm || '').trim() || 'จดยอด' + shopName();
+  /* ชื่อที่ถือว่าเป็น “ร้านค้า” (ชื่อปัจจุบัน + ชื่อเก่าที่เคยตั้ง + ร้านข้าวเดิม) — แยกจากคนในครอบครัว */
+  const shopNames = () => [...new Set([shopName(), 'ร้านข้าว', ...(Array.isArray(state.settings.shopNameHist) ? state.settings.shopNameHist : [])])];
+  const personKey = (t) => (t.person ? (shopNames().includes(t.person) ? '__shop' : t.person) : '__none');
+  const personLabel = (k) => (k === '__none' ? '(ไม่ระบุชื่อ)' : k === '__shop' ? '🏪 ร้านค้า' : k);
+  const shopFormTitle = () =>(state.settings.shopForm || '').trim() || 'จดยอด' + shopName();
   const appName = () => (state.settings.appName || '').trim() || 'การเงิน';
   const TABS = [
     ['dash', 'สรุป', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'],
@@ -282,8 +286,10 @@
   const isWho = (c) => c.kind === 'who';
   const whoWallets = () => (state.settings.cards || []).filter((c) => isWho(c) && c.wallet);
   const useInc = (c) => c.useInc !== false, useExp = (c) => c.useExp !== false;
-  const inWho = (c, t) => {
+  const paidByOther = (c, t) => t.type === 'expense' && typeof t.pot === 'string' && t.pot.startsWith('c:') && t.pot !== 'c:' + c.id;
+  const inWho = (c, t, keepOther) => {
     if (c.from && t.date < c.from) return false;
+    if (c.skipOther && !keepOther && (c.people || []).length && paidByOther(c, t)) return false;
     if (t.type === 'income' ? !useInc(c) : !useExp(c)) return false;
     const ppl = c.people || [];
     if (ppl.length && !(t.person && ppl.includes(t.person))) {
@@ -312,19 +318,29 @@
     if (c.wallet && k === 'inc') return state.tx.filter((t) => matchSrc(c, t));
     return [];
   }
+  /* บทบาทของรายการในการ์ด: name = ตรงชื่อผู้ใช้, paid = จ่ายจากกระเป๋าการ์ดนี้, any = ไม่ได้กรองชื่อ */
+  const roleIn = (c, t) => ((c.people || []).length ? ((t.person && c.people.includes(t.person)) ? 'name' : 'paid') : 'any');
   function cardOverlaps(c) {
     const pocket = (x) => (isWho(x) && ((x.people || []).length || x.wallet)) || (x.wallet && String(x.src || '').startsWith('inc|'));
     if (!pocket(c)) return [];
     const mine = cardTx(c); if (!mine.length) return [];
-    const res = [];
+    const res = [], sum = (c2, kind, sh, nameCard) => res.push({ c: c2, kind, nameCard, items: sh, n: sh.length, inn: round2(total(sh, 'income')), out: round2(total(sh, 'expense')) });
     (state.settings.cards || []).forEach((d) => {
       if (d.id === c.id || !pocket(d)) return;
       const ids = new Set(cardTx(d).map((t) => t.id)), sh = mine.filter((t) => ids.has(t.id));
-      if (sh.length) res.push({ c: d, items: sh, n: sh.length, inn: round2(total(sh, 'income')), out: round2(total(sh, 'expense')) });
+      if (!sh.length) return;
+      const real = [], cross = [];
+      sh.forEach((t) => { const a = isWho(c) ? roleIn(c, t) : 'any', b = isWho(d) ? roleIn(d, t) : 'any'; (a !== b && a !== 'any' && b !== 'any' ? cross : real).push(t); });
+      if (real.length) sum(d, 'real', real, null);
+      if (cross.length) sum(d, 'cross', cross, cross.every((t) => roleIn(c, t) === 'name') ? c : d);
     });
     return res;
   }
-  const overlapText = (o) => `นับซ้ำกับการ์ด “${o.c.name}” · ${o.n} รายการ (รับ ${money(o.inn)} · จ่าย ${money(o.out)})`;
+  /* รายการที่เป็นของการ์ดนี้แต่คนอื่นจ่ายให้ (เมื่อติ๊ก “ไม่นับรายการที่คนอื่นจ่ายให้”) */
+  const givenTx = (c) => (isWho(c) && c.skipOther ? state.tx.filter((t) => !inWho(c, t) && inWho(c, t, true)) : []);
+  const overlapText = (o) => o.kind === 'cross'
+    ? `ต่างบทบาทกับการ์ด “${o.c.name}” · ${o.n} รายการ (ตั้งใจ: การ์ดหนึ่งนับตามชื่อ อีกการ์ดนับตามเงินที่จ่าย)`
+    : `นับซ้ำกับการ์ด “${o.c.name}” · ${o.n} รายการ (รับ ${money(o.inn)} · จ่าย ${money(o.out)})`;
   function walletCalc(c) {
     const inn = sumBy(state.tx.filter((t) => matchSrc(c, t)), (t) => t.amount);
     const out = sumBy(state.tx.filter((t) => t.type === 'expense' && t.pot === 'c:' + c.id), (t) => t.amount);
@@ -382,11 +398,11 @@
     return { v: sum, type, two: true, inn: type === 'income' ? sum : 0, out: type === 'expense' ? sum : 0 };
   }
   function cardHtml(c, prev) {
-    const x = cardValue(c), warn = cardOverlaps(c).length;
+    const x = cardValue(c), ovs = cardOverlaps(c), warn = ovs.filter((o) => o.kind === 'real').length, cross = ovs.some((o) => o.kind === 'cross');
     const cls = x.bal ? (x.v < 0 ? 'exp' : '') : x.type === 'income' ? 'inc' : 'exp';
     const pills = x.two ? `<span class="mcp inc ${x.inn ? '' : 'z'}"><i>รับ</i><em>${money(x.inn)}</em></span><span class="mcp exp ${x.out ? '' : 'z'}"><i>จ่าย</i><em>${money(x.out)}</em></span>` : (x.sub ? `<small>${esc(x.sub)}</small>` : '');
     const flt = isWho(c) && catCount(c) ? `<small class="mcf">เฉพาะ ${catCount(c)} หมวด</small>` : '';
-    const head = `<span>${esc(c.emoji)} ${esc(c.name || 'การ์ดใหม่')}${warn ? ' <i class="mcw" title="นับซ้ำกับการ์ดอื่น">⚠</i>' : ''}</span>${flt}<b class="${cls}">${money(x.v)}</b>${pills}`;
+    const head = `<span>${esc(c.emoji)} ${esc(c.name || 'การ์ดใหม่')}${warn ? ' <i class="mcw" title="นับซ้ำกับการ์ดอื่น">⚠</i>' : cross ? ' <i class="mcw n" title="มีรายการต่างบทบาทกับการ์ดอื่น (ตั้งใจ)">↔</i>' : ''}</span>${flt}<b class="${cls}">${money(x.v)}</b>${pills}`;
     if (prev) return `<div class="mycard prev" style="--ca:${esc(c.color)}"><div class="mc-h">${head}</div></div>`;
     return `<div class="mycard" style="--ca:${esc(c.color)}"><button class="mc-h" data-act="card-open" data-id="${c.id}">${head}</button><button class="icon tiny mc-edit" data-act="card-edit" data-id="${c.id}" aria-label="แก้ไขการ์ด">${ICON.edit}</button></div>`;
   }
@@ -445,7 +461,7 @@
       ${kind === 'pot' ? `<div class="cvf">คงเหลือสะสมของกอง <b>${money(potStats()[Number(String(c.src).split('|')[1])].bal)}</b></div>` : ''}
       <div class="pmnav"><button class="icon" data-act="cv-step" data-d="-1" aria-label="เดือนก่อน">${ICON.prev}</button><button class="pmlbl" data-act="cv-pick">${esc(cvLabel(v))} <span class="caret">▾</span></button><button class="icon" data-act="cv-step" data-d="1" aria-label="เดือนถัดไป">${ICON.next}</button></div>
       <div class="cvq"><button class="chip ${v.sel === 'range' ? 'on' : ''}" data-act="cv-range">ตามหน้าสรุป</button><button class="chip ${v.sel === 'all' ? 'on' : ''}" data-act="cv-all">ทั้งหมด</button></div>
-      ${grid}${fl}${overlapHtml(c)}
+      ${grid}${fl}${givenHtml(c)}${overlapHtml(c)}
       ${tabs}<div class="cvlist">${list}</div>
       ${it.note || only ? '' : `<div class="cvtot">${show.length} รายการ · รวม <b class="${tab === 'inc' ? 'inc' : 'exp'}">${money(tsum)}</b></div>`}
       <div class="actions"><button class="btn" data-act="card-edit" data-id="${c.id}">แก้ไขการ์ด</button></div>`;
@@ -468,12 +484,13 @@
   function draftCard() {
     const src = $('#cdSrc').value, who = src === 'flex';
     return { id: state.cardEdit || '__draft', name: $('#cdName').value.trim(), emoji: $('#cdEmoji').value.trim() || '⭐', color: $('#cdColor').value, src: who ? 'who' : src, kind: who ? 'who' : undefined, people: who ? state.cdPeople.slice() : undefined, catsIn: who ? state.cdCats.in.slice() : undefined, catsOut: who ? state.cdCats.out.slice() : undefined, useInc: who ? state.cdUse.inc : undefined, useExp: who ? state.cdUse.exp : undefined,
-      scope: 'period', from: $('#cdFrom').value || '', wallet: (who || src.startsWith('inc|')) && $('#cdWallet').checked };
+      skipOther: who && !!$('#cdSkip').checked && state.cdPeople.length > 0, scope: 'period', from: $('#cdFrom').value || '', wallet: (who || src.startsWith('inc|')) && $('#cdWallet').checked };
   }
   function cdRefresh() {
     if (!$('#cdSrc')) return;
     const who = $('#cdSrc').value === 'flex';
     $('#cdWhoWrap').hidden = !who;
+    $('#cdSkipWrap').hidden = !(who && state.cdPeople.length);
     $('#cdWalletWrap').hidden = !(who || $('#cdSrc').value.startsWith('inc|'));
     if (who) { state.cdUse.inc = $('#cdUseInc').checked; state.cdUse.exp = $('#cdUseExp').checked; }
     $('#cdWho').innerHTML = cdPeopleHtml();
@@ -503,15 +520,16 @@
         <label class="f">ไอคอน<input id="cdEmoji" value="${esc(c.emoji)}" maxlength="4"></label>
       </div>
       <div class="fields one"><label class="f">ให้นับอะไร<select id="cdSrc">${cardSrcOptions(isFx ? 'flex' : c.src)}</select></label></div>
-      <div id="cdWhoWrap" class="f" hidden><div class="cduse"><label class="chk"><input type="checkbox" id="cdUseInc" ${state.cdUse.inc ? 'checked' : ''}><span>นับรายรับ</span></label><label class="chk"><input type="checkbox" id="cdUseExp" ${state.cdUse.exp ? 'checked' : ''}><span>นับรายจ่าย</span></label></div><span class="fl">ของใคร (ไม่เลือก = ทุกคน · แตะได้หลายคน หรือพิมพ์ชื่อ)</span><div id="cdWho"></div>
+      <div id="cdWhoWrap" class="f" hidden><div class="chips tight"><button type="button" class="chip" data-act="cd-preset" data-v="person">👤 การ์ดคน (คนนี้ใช้ไปเท่าไหร่)</button><button type="button" class="chip" data-act="cd-preset" data-v="wallet">👛 การ์ดกระเป๋า (เงินก้อนนี้ถูกหักเท่าไหร่)</button></div><div class="cduse"><label class="chk"><input type="checkbox" id="cdUseInc" ${state.cdUse.inc ? 'checked' : ''}><span>นับรายรับ</span></label><label class="chk"><input type="checkbox" id="cdUseExp" ${state.cdUse.exp ? 'checked' : ''}><span>นับรายจ่าย</span></label></div><span class="fl">ของใคร (ไม่เลือก = ทุกคน · แตะได้หลายคน หรือพิมพ์ชื่อ)</span><div id="cdWho"></div>
         <input id="cdPNew" list="cdPeopleDL" placeholder="พิมพ์ชื่อ แล้วกดเลือก/Enter" autocomplete="off"><datalist id="cdPeopleDL">${knownPeople().map((n) => `<option value="${esc(n)}">`).join('')}</datalist><div id="cdCatWrap"></div></div>
       <div class="fields"><label class="f">สี<input type="color" id="cdColor" value="${esc(c.color)}"></label>
         <label class="f">เริ่มนับวันที่ (ไม่บังคับ)<input type="date" id="cdFrom" value="${esc(c.from || '')}"></label></div>
       <p class="hint">ตัวเลขบนการ์ดจะตามช่วงเวลาที่เลือกด้านบนของหน้าสรุป (วัน/สัปดาห์/เดือน/ปี)</p>
+      <label class="chk" id="cdSkipWrap" hidden><input type="checkbox" id="cdSkip" ${c.skipOther ? 'checked' : ''}><span>ไม่นับรายการที่คนอื่นจ่ายให้ — ของของคนนี้ แต่หักจากกระเป๋าการ์ดอื่น (เช่น แพมเพิสของมาเบลที่จ่ายจากเงินบอล) จะไปอยู่ที่การ์ดของคนจ่าย และขึ้นเป็นบรรทัด “คนอื่นจ่ายให้” แทน</span></label>
       <label class="chk" id="cdWalletWrap" hidden><input type="checkbox" id="cdWallet" ${c.wallet ? 'checked' : ''}><span>แยกออกจากทุนร้าน (เป็นกระเป๋าแยก) — เงินของการ์ดนี้จะไม่ปนกับ “ทุนที่เหลือรวม” ${'' }การ์ดรายรับแบบเลือกหมวด/คน จะขึ้นในช่อง “จ่ายจาก” ด้วย</span></label>
       <div id="cdPrev" class="cdprev"></div><div id="cdWarn"></div>
       <p class="hint">การ์ดแบบ “ทุนที่เหลือรวม” และ “กอง” แสดงยอดสะสมเสมอ ไม่ขึ้นกับช่วงเวลา</p>
-      <div class="actions">${old ? '<button class="btn danger" data-act="card-del">ลบการ์ด</button>' : '<button class="btn" data-act="modal-close">ยกเลิก</button>'}<button class="btn primary" data-act="card-save">บันทึก</button></div>`);
+      <div class="actions">${old ? '<button class="btn danger ghost-del" data-act="card-del">ลบการ์ด</button>' : ''}<button class="btn" data-act="modal-close">ยกเลิก</button><button class="btn primary" data-act="card-save">บันทึก</button></div>`);
     const m = $('#modal');
     m.addEventListener('input', (e) => {
       if (e.target.id === 'cdPNew') { const v = e.target.value.trim(); if (v && knownPeople().includes(v)) { cdAddPerson(v); e.target.value = ''; } return; }
@@ -528,6 +546,7 @@
     if (!d.name) d.name = d.kind === 'who' ? d.people.join(', ') : '';
     if (!d.name) return toast('ตั้งชื่อการ์ดก่อน', true);
     const c = Object.assign({}, d, { id: state.cardEdit || 'c' + Date.now().toString(36) });
+    if (!c.skipOther) delete c.skipOther;
     if (!c.kind) { delete c.kind; delete c.people; delete c.catsIn; delete c.catsOut; delete c.useInc; delete c.useExp; }
     if (c.kind === 'who') { if (!c.useInc) c.catsIn = []; if (!c.useExp) c.catsOut = []; }
     const list = (state.settings.cards || []).slice(), i = list.findIndex((x) => x.id === c.id);
@@ -567,7 +586,7 @@
   function fcSpec() {
     const a = state.fcArgs || {}, k = a.k, v = a.v, d = a.d || today();
     if (k === 'day' || k === 'month') return { title: range(k, d).label, emoji: k === 'day' ? '📅' : '🗓️', base: { mode: k, anchor: d, label: k === 'day' ? 'วันที่เลือก' : 'เดือนที่เลือก' }, pred: () => true };
-    if (k === 'person') return { title: v, emoji: '👤', base: { mode: state.dash.mode, anchor: state.dash.anchor, label: 'ตามหน้าสรุป' }, pred: (t) => t.person === v };
+    if (k === 'person') return { title: personLabel(v), emoji: v === '__shop' ? '' : v === '__none' ? '❓' : '👤', editNames: v === '__none', base: { mode: state.dash.mode, anchor: state.dash.anchor, label: 'ตามหน้าสรุป' }, pred: (t) => personKey(t) === v };
     if (k === 'src') return { title: 'จ่ายจาก ' + srcLabelOf(v), emoji: '💳', base: a.d ? { mode: 'day', anchor: d, label: 'วันที่เลือก' } : { mode: state.list.mode, anchor: state.list.anchor, label: 'ตามหน้ารายการ' }, pred: (t) => t.type === 'expense' && srcInfo(t).key === v };
     if (k === 'cat') { const [ty, nm] = String(v).split('|'); return { title: nm, emoji: catInfo(nm, ty).emoji, base: a.d ? { mode: 'day', anchor: d, label: 'วันที่เลือก' } : { mode: 'month', anchor: today(), label: 'เดือนนี้' }, pred: (t) => t.type === ty && t.category === nm }; }
     if (k === 'pot') { const i = Number(v), u = state.shopUI, nmP = allocCfg().names[i]; return { title: nmP, emoji: '🪙', base: a.d ? { mode: 'month', anchor: d, label: 'เดือนที่เลือก' } : { mode: u.mode, anchor: u.anchor, label: 'ตามหน้าร้าน' }, custom: (r) => potFloat(i, r) }; }
@@ -603,11 +622,12 @@
     const tabs = hasI && hasE ? `<div class="seg cvtabs"><button class="${tab === 'exp' ? 'on' : ''}" data-act="fc-tab" data-v="exp"><small>รายจ่าย</small><b class="exp">${money(out)}</b></button><button class="${tab === 'inc' ? 'on' : ''}" data-act="fc-tab" data-v="inc"><small>รายรับ</small><b class="inc">${money(inn)}</b></button></div>` : '';
     let body;
     if (!sel.length) body = '<div class="sidehint">ไม่มีรายการในช่วงนี้</div>';
+    else if (sp.editNames) body = '<p class="hint">รายการเหล่านี้ยังไม่ได้ใส่ชื่อ · แตะ ✎ เพื่อใส่ชื่อ แล้วจะย้ายไปอยู่ในแถวของคนนั้นเอง</p>' + sel.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 80).map((t) => `<div class="ovr"><span class="ovd">${fmtShort(t.date)}</span>${txRow(t, true)}<button class="icon" data-act="tx-edit" data-id="${t.id}" aria-label="ใส่ชื่อ">${ICON.edit}</button></div>`).join('');
     else if (state.fcView === 'day') {
       const g = new Map(); sel.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).forEach((t) => { if (!g.has(t.date)) g.set(t.date, []); g.get(t.date).push(t); });
       body = [...g.entries()].slice(0, 60).map(([dt, l]) => `<div class="fcday"><div class="irow"><b>${fmtRow(dt)}</b><b class="num ${ty === 'income' ? 'inc' : 'exp'}">${money(sumBy(l, (t) => t.amount))}</b></div>${l.map((t) => txRow(t, true)).join('')}</div>`).join('');
     } else body = kpiGroups(sel, ty, 'fc');
-    const vw = sel.length ? `<div class="cvq"><button class="chip ${state.fcView === 'cat' ? 'on' : ''}" data-act="fc-view" data-v="cat">แยกตามหมวด</button><button class="chip ${state.fcView === 'day' ? 'on' : ''}" data-act="fc-view" data-v="day">เรียงตามวัน</button></div>` : '';
+    const vw = sel.length && !sp.editNames ? `<div class="cvq"><button class="chip ${state.fcView === 'cat' ? 'on' : ''}" data-act="fc-view" data-v="cat">แยกตามหมวด</button><button class="chip ${state.fcView === 'day' ? 'on' : ''}" data-act="fc-view" data-v="day">เรียงตามวัน</button></div>` : '';
     const html = `<div class="cvhead"><h3 class="cvh">${esc(sp.emoji)} ${esc(sp.title)}</h3><button class="icon" data-act="modal-close" aria-label="ปิด">✕</button></div>
       <div class="fc2"><div><small>จ่าย</small><b class="exp">${money(out)}</b></div><div><small>รับ</small><b class="inc">${money(inn)}</b></div><div><small>สุทธิ</small><b class="${inn - out < 0 ? 'exp' : ''}">${money(round2(inn - out))}</b></div></div>
       ${kpiNav(r)}${cmp}${tab === 'exp' && sel.length ? srcSummary(sel) : ''}${tabs}${vw}<div class="cvlist">${body}</div>
@@ -622,12 +642,14 @@
     const open = r.all ? 0 : round2(sumBy(ev.filter((x) => x.d < r.from), (x) => x.a)), inRg = ev.filter((x) => x.d >= r.from && x.d <= r.to);
     const inn = round2(sumBy(inRg.filter((x) => x.a > 0), (x) => x.a)), out = round2(-sumBy(inRg.filter((x) => x.a < 0), (x) => x.a)), bal = round2(open + inn - out);
     const rows = [];
-    state.shopDays.forEach((e) => { const a = entryAmounts(e)[i] || 0; if (a && e.date >= r.from && e.date <= r.to) rows.push({ d: e.date, l: 'แบ่งจากกำไร' + shopName(), a }); });
-    state.moves.forEach((m) => { if (m.pot === i && m.date >= r.from && m.date <= r.to) rows.push({ d: m.date, l: (m.dir === 'in' ? 'ย้ายเข้า' : 'ย้ายออก') + (m.note ? ' · ' + m.note : ''), a: m.dir === 'in' ? m.amount : -m.amount }); });
-    state.tx.forEach((t) => { if (t.type === 'expense' && t.pot === i && t.date >= r.from && t.date <= r.to) rows.push({ d: t.date, l: 'จ่าย: ' + (t.description || t.category) + (t.person ? ' · ' + t.person : ''), a: -t.amount }); });
+    state.shopDays.forEach((e) => { const a = entryAmounts(e)[i] || 0; if (a && e.date >= r.from && e.date <= r.to) rows.push({ d: e.date, t: 'แบ่งจากกำไร' + shopName(), s: 'อัตโนมัติจากยอดขายวันนั้น', a }); });
+    state.moves.forEach((m) => { if (m.pot === i && m.date >= r.from && m.date <= r.to) rows.push({ d: m.date, t: m.note || (m.dir === 'in' ? 'ย้ายเงินเข้ากอง' : 'ย้ายเงินออกจากกอง'), s: m.dir === 'in' ? 'โอนเข้าเอง' : 'โอนออกเอง', a: m.dir === 'in' ? m.amount : -m.amount }); });
+    state.tx.forEach((t) => { if (t.type === 'expense' && t.pot === i && t.date >= r.from && t.date <= r.to) rows.push({ d: t.date, t: t.description || t.category, s: 'จ่ายตอนจด · ' + t.category + (t.person ? ' · ' + t.person : ''), a: -t.amount }); });
     rows.sort((a, b) => (a.d < b.d ? 1 : -1));
+    const tab = state.fcTab === 'exp' ? 'exp' : 'inc', sel = rows.filter((x) => (tab === 'inc' ? x.a > 0 : x.a < 0));
     const top = `<div class="fc2"><div><small>ยกมา</small><b>${money(open)}</b></div><div><small>เข้า</small><b class="inc">${money(inn)}</b></div><div><small>ออก</small><b class="exp">${money(out)}</b></div></div><div class="cvnet"><small>คงเหลือ ณ สิ้นช่วง</small> <b class="${bal < 0 ? 'exp' : ''}">${money(bal)}</b></div>${bal < 0 ? '<p class="hint">ใช้เกินส่วนที่ได้ → ส่วนที่ติดลบหักจากทุนที่เหลือ</p>' : ''}`;
-    const body = `<div class="cvlist">${rows.length ? rows.map((x) => `<div class="irow"><span>${fmtRow(x.d)} <small class="muted">${esc(x.l)}</small></span><b class="num ${x.a < 0 ? 'exp' : 'inc'}">${x.a > 0 ? '+' : ''}${money(x.a)}</b></div>`).join('') : '<div class="sidehint">ไม่มีรายการในช่วงนี้</div>'}</div><div class="actions"><button class="btn" data-act="move-open" data-i="${i}">+ เงินเข้า/ออก</button></div>`;
+    const tabs = `<div class="seg cvtabs"><button class="${tab === 'inc' ? 'on' : ''}" data-act="fc-tab" data-v="inc"><small>เข้ากอง (${rows.filter((x) => x.a > 0).length})</small><b class="inc">${money(inn)}</b></button><button class="${tab === 'exp' ? 'on' : ''}" data-act="fc-tab" data-v="exp"><small>ออกจากกอง (${rows.filter((x) => x.a < 0).length})</small><b class="exp">${money(out)}</b></button></div>`;
+    const body = `${tabs}<div class="cvlist">${sel.length ? sel.slice(0, 80).map((x) => `<div class="irow pitem"><span class="pdt">${fmtRow(x.d)}</span><span class="pmain"><b>${esc(x.t)}</b><small class="muted">${esc(x.s)}</small></span><b class="num ${x.a < 0 ? 'exp' : 'inc'}">${x.a > 0 ? '+' : '−'}${money(Math.abs(x.a))}</b></div>`).join('') : `<div class="sidehint">ไม่มีรายการ${tab === 'inc' ? 'เข้ากอง' : 'ออกจากกอง'}ในช่วงนี้</div>`}</div>${sel.length ? `<div class="cvtot">${sel.length} รายการ · รวม <b class="${tab === 'inc' ? 'inc' : 'exp'}">${money(round2(sumBy(sel, (x) => Math.abs(x.a))))}</b></div>` : ''}<div class="actions"><button class="btn" data-act="move-open" data-i="${i}">+ เงินเข้า/ออก</button></div>`;
     return { top, body };
   }
   function payBalFloat() {
@@ -687,12 +709,29 @@
   }
   /* รายละเอียดการ์ดที่นับซ้ำ */
   function overlapHtml(c, noEdit) {
-    return cardOverlaps(c).map((o) => {
-      const rows = o.items.slice().sort((a, b) => (a.date < b.date ? 1 : -1)), ppl = (c.people || []).filter((x) => (o.c.people || []).includes(x));
-      return `<details class="cdwarn"><summary>⚠ ${esc(overlapText(o))} <i class="caret">▾</i></summary>
+    const item = (t) => `<div class="ovr"><span class="ovd">${fmtShort(t.date)}</span>${txRow(t, true)}${noEdit ? '' : `<button class="icon" data-act="tx-edit" data-id="${t.id}" aria-label="แก้ไขรายการ">${ICON.edit}</button>`}</div>`;
+    const list = (rows) => { rows = rows.slice().sort((a, b) => (a.date < b.date ? 1 : -1)); return rows.slice(0, 40).map(item).join('') + (rows.length > 40 ? `<div class="sidehint">และอีก ${rows.length - 40} รายการ</div>` : ''); };
+    const ovs = cardOverlaps(c).map((o) => {
+      if (o.kind === 'cross') {
+        const nc = o.nameCard, pc = nc === c ? o.c : c, canFix = !noEdit && nc && nc.id && nc.id !== '__draft' && !nc.skipOther;
+        return `<details class="cdwarn note"><summary>↔ ${esc(overlapText(o))} <i class="caret">▾</i></summary>
+          <p class="hint">เช่น ของของ “${esc((nc.people || []).join(', ') || nc.name)}” แต่จ่ายจากกระเป๋า “${esc(pc.name)}” จึงโผล่ทั้งสองการ์ด · ไม่ใช่ข้อผิดพลาด ทุนที่เหลือและ “ใครใช้ใครได้เท่าไหร่” นับครั้งเดียว${noEdit ? '' : ' · ถ้าไม่อยากให้โชว์ในการ์ดของเจ้าของชื่อ ให้ติ๊ก “ไม่นับรายการที่คนอื่นจ่ายให้” ในการ์ดนั้น'}</p>
+          ${canFix ? `<div class="chips tight"><button class="btn sm" data-act="card-skip" data-id="${nc.id}">ติ๊กที่การ์ด “${esc(nc.name)}” เลย</button></div>` : ''}
+          ${list(o.items)}</details>`;
+      }
+      const ppl = (c.people || []).filter((x) => (o.c.people || []).includes(x));
+      return `<details class="cdwarn real"><summary>⚠ ${esc(overlapText(o))} <i class="caret">▾</i></summary>
         <p class="hint">รายการเหล่านี้ตรงเงื่อนไขของทั้ง “${esc(c.name || 'การ์ดนี้')}” และ “${esc(o.c.name)}”${ppl.length ? ' (ชื่อ ' + esc(ppl.join(', ')) + ')' : ''} จึงถูกนับทั้งสองการ์ด · วิธีแก้: เปลี่ยนชื่อคนหรือหมวดในรายการ หรือปรับเงื่อนไขของการ์ดใดการ์ดหนึ่ง (ยอดทุนที่เหลือนับครั้งเดียว ไม่เพี้ยน)</p>
-        ${rows.slice(0, 40).map((t) => `<div class="ovr"><span class="ovd">${fmtShort(t.date)}</span>${txRow(t, true)}${noEdit ? '' : `<button class="icon" data-act="tx-edit" data-id="${t.id}" aria-label="แก้ไขรายการ">${ICON.edit}</button>`}</div>`).join('')}${rows.length > 40 ? `<div class="sidehint">และอีก ${rows.length - 40} รายการ</div>` : ''}</details>`;
+        ${list(o.items)}</details>`;
     }).join('');
+    return ovs;
+  }
+  function givenHtml(c) {
+    const g = givenTx(c); if (!g.length) return '';
+    const by = new Map(); g.forEach((t) => { const k = srcLabelOf(t.pot); by.set(k, (by.get(k) || 0) + t.amount); });
+    return `<details class="cdgive"><summary>🎁 คนอื่นจ่ายให้ ${money(round2(sumBy(g, (t) => t.amount)))} · ${g.length} รายการ (ไม่รวมในยอดการ์ดนี้) ▾</summary>
+      <p class="hint">จ่ายจาก: ${esc([...by.entries()].map(([k, v]) => k + ' ' + money(v)).join(' · '))}</p>
+      ${g.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 40).map((t) => `<div class="ovr"><span class="ovd">${fmtShort(t.date)}</span>${txRow(t, true)}</div>`).join('')}</details>`;
   }
   /* ================= ช่องสรุปด้านบน (แตะดู · จัดช่องได้) ================= */
   const KPI_ALL = { inc: 'รายรับ', exp: 'รายจ่าย', net: 'สุทธิ (รับ−จ่าย)', free: 'ทุนที่เหลือรวม', shop: 'กำไร' + shopName() + '', pots: 'เงินในกองรวม', stock: STOCK };
@@ -998,37 +1037,18 @@
     // ใครใช้เท่าไหร่ / ใครได้เท่าไหร่ — แยกแท็บรายจ่าย / รายรับ
     const pm = new Map();
     cur.forEach((t) => {
-      const k = t.person || '(ไม่ระบุชื่อ)';
-      let o = pm.get(k);
-      if (!o) { o = { exp: 0, inc: 0, e: new Map(), i: new Map() }; pm.set(k, o); }
-      const isI = t.type === 'income', side = isI ? o.i : o.e;
-      if (isI) o.inc += t.amount; else o.exp += t.amount;
-      const c = side.get(t.category) || { amt: 0, items: new Map() };
-      c.amt += t.amount;
-      const key = t.description || t.category, it = c.items.get(key) || { amt: 0, n: 0 };
-      it.amt += t.amount; it.n += 1; c.items.set(key, it); side.set(t.category, c);
+      const k = personKey(t);
+      const o = pm.get(k) || { exp: 0, inc: 0, n: 0 };
+      if (t.type === 'income') o.inc += t.amount; else o.exp += t.amount;
+      o.n++; pm.set(k, o);
     });
-    const prs = [...pm.entries()].sort((a, b) => (b[1].exp - a[1].exp) || (b[1].inc - a[1].inc));
+    const rank = (k) => (k === '__shop' ? 2 : k === '__none' ? 1 : 0);
+    const prs = [...pm.entries()].sort((a, b) => (rank(a[0]) - rank(b[0])) || (b[1].exp - a[1].exp) || (b[1].inc - a[1].inc));
     const pmax = Math.max(1, ...prs.map((x) => Math.max(x[1].exp, x[1].inc)));
-    const personHtml = prs.map(([name, o]) => {
-      const open = state.personOpen.has(name);
-      const tab = state.personTab[name] || (o.exp > 0 || !o.inc ? 'exp' : 'inc');
-      const isI = tab === 'inc', side = isI ? o.i : o.e, ty = isI ? 'income' : 'expense';
-      const cats = [...side.entries()].sort((a, b) => b[1].amt - a[1].amt);
-      const body = open ? `<div class="prs-b">
-          <div class="seg ptabs"><button class="${!isI ? 'on' : ''}" data-act="person-tab" data-p="${esc(name)}" data-v="exp">รายจ่าย <span class="exp">${money(o.exp)}</span></button><button class="${isI ? 'on' : ''}" data-act="person-tab" data-p="${esc(name)}" data-v="inc">รายรับ <span class="inc">${money(o.inc)}</span></button></div>
-          ${cats.length ? cats.map(([cn, c]) => {
-            const key = name + '|' + tab + '|' + cn, co = state.personCatOpen.has(key);
-            const items = [...c.items.entries()].sort((a, b) => b[1].amt - a[1].amt);
-            return `<div class="pcat ${co ? 'open' : ''}"><div class="irow pcat-h" data-act="person-cat" data-k="${esc(key)}"><span>${esc(catInfo(cn, ty).emoji)} ${esc(cn)}</span><b class="num ${isI ? 'inc' : ''}">${money(c.amt)}${ICON.chev}</b></div>
-              ${co ? `<div class="pcat-b">${items.slice(0, 30).map(([k, it]) => `<div class="irow"><span>${esc(k)}${it.n > 1 ? ` <small class="muted">×${it.n}</small>` : ''}</span><b class="num">${money(it.amt)}</b></div>`).join('')}</div>` : ''}</div>`;
-          }).join('') : `<div class="sidehint">${isI ? 'ไม่มีรายรับ' : 'ไม่มีรายจ่าย'}</div>`}</div>` : '';
-      return `<div class="prs ${open ? 'open' : ''}"><div class="prs-h" data-act="fc-open" data-k="person" data-v="${esc(name)}">
-          <div class="prs-top"><span class="prs-n">👤 ${esc(name)}</span>${ICON.chev}</div>
+    const personHtml = prs.map(([key, o]) => `<div class="prs"><div class="prs-h" data-act="fc-open" data-k="person" data-v="${esc(key)}">
+          <div class="prs-top"><span class="prs-n">${key === '__shop' ? '' : key === '__none' ? '❓ ' : '👤 '}${esc(personLabel(key))}${key === '__none' ? ' <small class="muted">· แตะเพื่อใส่ชื่อ</small>' : ''}</span>${ICON.chev}</div>
           <div class="prs-two"><div><small>จ่าย</small><b class="exp">${money(o.exp)}</b><div class="bar"><i style="width:${(o.exp / pmax) * 100}%;background:var(--expense)"></i></div></div>
-            <div><small>รับ</small><b class="inc">${money(o.inc)}</b><div class="bar"><i style="width:${(o.inc / pmax) * 100}%;background:var(--income)"></i></div></div></div></div>
-        ${body}</div>`;
-    }).join('');
+            <div><small>รับ</small><b class="inc">${money(o.inc)}</b><div class="bar"><i style="width:${(o.inc / pmax) * 100}%;background:var(--income)"></i></div></div></div></div></div>`).join('');
 
     const chart = chartBlock('dash', 'bars', {
       labels: bks.map((b) => b.label), minGroupW: d.mode === 'month' ? 28 : 38,
@@ -1110,11 +1130,12 @@
     const bal = capCalc(ALL_FROM, ALL_TO).bal[pi], use = sumBy(state.add.rows.filter((x) => pn(x) === pi), (x) => Number(x.amount) || 0);
     return bal - use < 0 ? `<div class="cdwarn potw">⚠ ${esc(allocCfg().names[pi])} มี ${money(bal)} · จ่าย ${money(use)} จะติดลบ ${money(bal - use)} (ส่วนที่ติดลบหักจากทุนที่เหลือ)</div>` : '';
   }
+  const nameWarn = (r) => (r.type === 'expense' && !(r.person || '').trim() ? '<div class="nmw potw">ℹ️ ยังไม่ได้ใส่ชื่อ — ไม่บังคับ แต่ใส่ไว้จะรู้ว่าใครใช้</div>' : '');
   function refreshWarns() {
     document.querySelectorAll('.prow').forEach((el) => {
       const r = state.add.rows[Number(el.dataset.i)]; if (!r) return;
-      const old = el.querySelector('.potw'); if (old) old.remove();
-      const h = potWarn(r), w = el.querySelector('.paywrap');
+      el.querySelectorAll('.potw').forEach((x) => x.remove());
+      const h = potWarn(r) + nameWarn(r), w = el.querySelector('.paywrap');
       if (h && w) w.insertAdjacentHTML('afterend', h);
     });
   }
@@ -1150,7 +1171,7 @@
       <input class="money-in" inputmode="decimal" value="${r.amount}" data-input="row" data-i="${i}" data-f="amount">
       <div class="two"><select data-change="row" data-i="${i}" data-f="category">${opts}</select>
         ${personField('rowP' + i, r.person, `data-input="row" data-i="${i}" data-f="person"`)}</div>
-      ${r.type === 'expense' && DB.hasPot ? `<label class="paywrap"><span>จ่ายจาก</span><select data-change="row" data-i="${i}" data-f="pot">${potOpts(r.pot)}</select></label>${potWarn(r)}` : ''}
+      ${r.type === 'expense' && DB.hasPot ? `<label class="paywrap"><span>จ่ายจาก</span><select data-change="row" data-i="${i}" data-f="pot">${potOpts(r.pot)}</select></label>${potWarn(r)}${nameWarn(r)}` : ''}
       <button type="button" class="linkbtn" data-act="fc-open" data-k="cat" data-v="${r.type}|${esc(r.category)}">ดูรายการล่าสุดของหมวด ${esc(r.category)}</button>
     </div>`;
   }
@@ -1925,6 +1946,8 @@
       case 'card-add': openCard(null); break;
       case 'card-quick': openCard(null, { name: el.dataset.n, emoji: el.dataset.e, src: el.dataset.src }); break;
       case 'card-edit': openCard(el.dataset.id); break;
+      case 'card-skip': { const list = (state.settings.cards || []).map((c) => (c.id === el.dataset.id ? Object.assign({}, c, { skipOther: true }) : c)); state.settings.cards = list; saveSetting('cards'); toast('ตั้งค่าแล้ว ✓'); render(true); if (state.cardView) cardModal(); break; }
+      case 'cd-preset': { const w = $('#cdWallet'), k = $('#cdSkip'); if (v === 'person') { w.checked = false; k.checked = true; } else { w.checked = true; k.checked = false; } cdRefresh(); break; }
       case 'card-open': { const c = (state.settings.cards || []).find((x) => x.id === el.dataset.id); if (c) { state.cardView = { id: c.id, sel: 'range', r: range(state.dash.mode, state.dash.anchor), ym: '', pick: false, tab: 'inc' }; cardModal(); } break; }
       case 'cv-step': { const v = state.cardView; if (v.sel !== 'month') v.ym = v.sel === 'range' ? v.r.from.slice(0, 7) : today().slice(0, 7); v.sel = 'month'; v.ym = ymStep(v.ym, Number(el.dataset.d)); cardModal(); break; }
       case 'cv-range': state.cardView.sel = 'range'; state.cardView.pick = false; cardModal(); break;
@@ -1965,6 +1988,7 @@
           const ps = el.closest('.prow') && el.closest('.prow').querySelector('[data-f="pot"]');
           if (ps) ps.value = r.pot == null ? '' : String(r.pot);
         }
+        if (f === 'person') refreshWarns();
       }
     } else if (kind === 'list-q') { state.list.q = el.value; $('#listBody').innerHTML = listBodyHtml(); }
     else if (kind === 'shop-form') {
@@ -1994,7 +2018,7 @@
     else if (kind === 'list-src') { state.list.src = el.value; render(true); }
     else if (kind === 'add-potmode') { state.add.potMode = el.value; reparse(); renderPreview(); }
     else if (kind === 'row') { const r = state.add.rows[Number(el.dataset.i)]; if (r) { if (el.dataset.f === 'pot') { r.pot = parsePot(el.value); refreshWarns(); } else r[el.dataset.f] = el.value; if (el.dataset.f === 'category') { const pr = el.closest('.prow'); if (pr) pr.style.setProperty('--rc', catInfo(el.value, r.type).color); } } }
-    else if (kind === 'name-set') { const k = el.dataset.k; state.settings[k] = el.value.trim(); saveSetting(k); applyNames(); render(true); toast('บันทึกชื่อแล้ว ✓'); }
+    else if (kind === 'name-set') { const k = el.dataset.k; if (k === 'shopName') { const old = shopName(), h = Array.isArray(state.settings.shopNameHist) ? state.settings.shopNameHist.slice() : []; if (old && el.value.trim() !== old && !h.includes(old)) { h.push(old); state.settings.shopNameHist = h; saveSetting('shopNameHist'); } } state.settings[k] = el.value.trim(); saveSetting(k); applyNames(); render(true); toast('บันทึกชื่อแล้ว ✓'); }
     else if (kind === 'greeting') { state.settings.greeting = el.value.trim(); saveSetting('greeting'); renderTabs(); toast('บันทึกข้อความแล้ว ✓'); }
     else if (kind === 'rg-date') { const o = state.shopUI.rg[el.dataset.s]; o[el.dataset.f] = el.value; render(true); }
     else if (kind === 'rg-my-split' || kind === 'rg-my-days') { const o = state.shopUI.rg[kind.slice(6)], ym = ymFromSel(el); o.from = ym + '-01'; o.to = range('month', ym + '-01').to; render(true); }
@@ -2035,6 +2059,7 @@
     if (Array.isArray(s.cards)) st.cards = s.cards;
     if (Array.isArray(s.kpis)) st.kpis = s.kpis;
     if (Array.isArray(s.adjLog)) st.adjLog = s.adjLog;
+    if (Array.isArray(s.shopNameHist)) st.shopNameHist = s.shopNameHist;
     if (typeof s.greeting === 'string') st.greeting = s.greeting;
     ['appName', 'shopName', 'shopForm'].forEach((k) => { if (typeof s[k] === 'string') st[k] = s[k]; });
     state.shopUI.form = null;
